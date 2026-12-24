@@ -24,8 +24,8 @@ Stage 3: contracts/  (CUE v0.18.1 + @experiment flags)
    └─ Lattice unification + function contracts (contracts/agy/telemetry_contracts.cue)
           │
           ▼  cue fmt && cue vet -c ./contracts/...
-Stage 4: Go Runtime Evaluation (cue_go_api)
-   └─ embed.FS -> load.Config.Overlay -> cuelang.org/go (v0.18.1) Validate
+Stage 4: Go Runtime Evaluation (cue_go_api / pkg/guard)
+   └─ embed.FS -> load.Config.FS -> cuelang.org/go (v0.18.1) Validate
 ```
 
 ## Key Files
@@ -37,6 +37,12 @@ Stage 4: Go Runtime Evaluation (cue_go_api)
 | `semconv/model/manifest.yaml` | Local `agy.*` Weaver V2 registry definition manifest (`file_format: definition_manifest/2.0`) declaring `semantic-conventions-genai` as its single direct dependency. Isolated under `model/` so `weaver` does not parse `semconv/templates/**/*.yaml` as semconv YAML. |
 | `semconv/templates/registry/cue/` | Weaver Forge config (`weaver.yaml`) and MiniJinja template (`semconv.cue.j2`) emitting `semconv_gen.cue`. |
 | `contracts/agy/telemetry_contracts.cue` | CUE v0.18.1 policy and function-contract layer unifying Weaver-generated semconv types with `agy` runtime rules. |
+| `contracts/agy/manual_schemas.cue` | Closed `#{...}` CUE definitions for Antigravity config and CLI JSON payloads (`sidecar.json`, `config.json`, `hooks.json`, `mcp_config.json`, headless JSON/NDJSON). |
+| `contracts/agy/runtime_policy.cue` | `@experiment(functions, openlists, try, shortcircuit)` dual MCP path check, Desktop-only sidecar admission gate, and OTel resource bindings. |
+| `contracts/common/weaver_bridge.cue` | `#WeaverBridgeRequest` / `#WeaverBridgeResponse` contract schemas and exported `defaultBridgeRequest`. |
+| `integrity.cue` | Module-root `@extern(embed)` cross-artifact referential integrity check (`contracts/registry.cue` ↔ `semconv/model/manifest.yaml` ↔ `weaver.yaml`). |
+| `pkg/guard/{loader,weaver_eval}.go` | Native `load.Config.FS` loader (`embed.FS` / `fs.FS`) and Go bridge validating requests/responses around `cargo +nightly -Zscript`. |
+| `justfile` | Task runner driving `just check`, `just vet`, `just show-sync`, `just test`, `just sync-go`, `just sync-json-schemas`, `just weaver-gen`, and `just weaver-diff`. |
 
 ## Stage 1: Weaver Registry Manifest
 
@@ -122,7 +128,7 @@ cue fmt ./cue.mod/gen/otel_semconv/semconv_gen.cue ./contracts/...
 cue vet -c ./contracts/...
 ```
 
-For runtime evaluation (`cue_go_api`), confirm `cue.mod/module.cue` specifies `language: version: "v0.18.1"` and pass both `cue.mod/gen/otel_semconv/semconv_gen.cue` and `contracts/...` through `embed.FS` into `load.Config.Overlay`.
+For runtime evaluation (`cue_go_api`), confirm `cue.mod/module.cue` specifies `language: version: "v0.18.1"` and pass `embed.FS` directly into native `load.Config.FS` via `pkg/guard/loader.go` (`FS` and `Overlay` are mutually exclusive in `cuelang.org/go v0.18.1`). Run `just check` (`just vet` + `just test`), `just show-sync`, `just weaver-gen`, or `just weaver-diff <baseline>` to drive the pipeline.
 
 ### Interactive Shell Setup (`.envrc`)
 

@@ -37,7 +37,7 @@ package common
 }
 
 // Concrete default request for the local Weaver V2 -> CUE pipeline
-_defaultBridgeRequest: #WeaverBridgeRequest & {
+defaultBridgeRequest: #WeaverBridgeRequest & {
 	registry_dir:          "./semconv/model"
 	package_out_dir:       "./semconv/dist"
 	resolved_registry_uri: "resolved.yaml"
