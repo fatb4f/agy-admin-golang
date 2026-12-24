@@ -129,6 +129,6 @@ flowchart LR
 | **G1 — Registry Structural Gate** | `cue vet -c ./contracts/...` | Exit `0`; `_domainCount == 10`; all regexes pass; `allJsonSchemas` & `allWeaverUpstreams` non-empty. |
 | **G2 — Weaver Static & Policy Gate** | `weaver registry check --v2 -r ./semconv/model -p ./upstream/opentelemetry-weaver-packages/policies --diagnostic-format json` | Exit `0`; zero blocking naming, stability, or backwards-compatibility violations. |
 | **G3 — Package & Projection Gate** | `cargo +nightly -Zscript scripts/weaver_resolve_and_check.rs` | `#WeaverBridgeResponse.ok == true`; emits packaged artifact (`semconv/dist/`) + `cue.mod/gen/otel_semconv/semconv_gen.cue`. |
-| **G4 — Runtime Parity Gate** | `go test ./...` (`cuelang.org/go v0.18.1`, `embed.FS` + `load.Config.Overlay`) | Runtime validation verdicts match `cue vet -c` identically on valid and failing fixtures (e.g., redaction leak test). |
+| **G4 — Runtime Parity Gate** | `just test` (`go test -v ./...`, `cuelang.org/go v0.18.1`, `pkg/guard` native `load.Config.FS`) | Runtime validation verdicts match `just vet` (`cue vet -c ./...`, including `integrity.cue`) identically on valid and failing fixtures (e.g., redaction leak test). |
 | **G5 — Live-Check Closed-Loop Gate** | `weaver registry live-check` against integration test OTLP stream | Zero unmapped required attributes or invalid enum values on `execute_tool` spans. |
 | **G6 — CLI Plugin Gate** | `agy plugin validate --strict` | Draft 2020-12 manifest, `mcp_config.json`, and `hooks.json` conform to projected `plugin_gen.cue`. |
