@@ -12,8 +12,8 @@ Instructions for `agy` (and any automated coding/review agent) auditing or modif
    * All 10 domains (`_domainCount: 10`).
    * `cueExperiments: ["functions", "openlists", "try", "shortcircuit"]` (`embed` is a global experiment stable since `v0.14.0`, not a per-file experiment).
    * Derived views: `allGoSubPackages`, `allJsonSchemas`, `allWeaverUpstreams`.
-2. `scripts/weaver_resolve_and_check.rs` — standalone `rust-script` (```` //! ```cargo ````) bridge wrapping `weaver registry check | package | generate`.
-3. `semconv/manifest.yaml` — Weaver V2 definition manifest (`file_format: definition_manifest/2.0`) defining `agy.*` conventions.
+2. `scripts/weaver_resolve_and_check.rs` — RFC 3502 `cargo +nightly -Zscript` (`---` frontmatter) bridge wrapping `weaver registry check --v2 | package --v2 | generate --v2`.
+3. `semconv/model/manifest.yaml` — Weaver V2 definition manifest (`file_format: definition_manifest/2.0`) defining `agy.*` conventions (isolated under `model/` from `templates/`).
 4. `semconv/templates/registry/cue/{weaver.yaml,semconv.cue.j2}` — MiniJinja projection into `cue.mod/gen/otel_semconv/semconv_gen.cue`.
 5. `contracts/agy/telemetry_contracts.cue` — CUE v0.18.1 policy and function-contract layer.
 
@@ -31,7 +31,7 @@ Audit and report concrete findings (pass/fail + exact line/command evidence) on 
 
 ### 2. Weaver Dependency & CLI Lifecycle
 
-* **Single-dependency rule:** Verify `semconv/manifest.yaml` uses `file_format: definition_manifest/2.0` and declares **only one** direct dependency (`semantic-conventions-genai`), inheriting `open-telemetry/semantic-conventions` (`v1.46.0`) transitively. Flag any manifest that lists both as sibling dependencies, uses the legacy `registry_manifest.yaml` filename, or uses a placeholder/truncated `registry_path`.
+* **Single-dependency rule:** Verify `semconv/model/manifest.yaml` uses `file_format: definition_manifest/2.0` and declares **only one** direct dependency (`semantic-conventions-genai`), inheriting `open-telemetry/semantic-conventions` (`v1.46.0`) transitively. Flag any manifest that lists both as sibling dependencies, uses the legacy `registry_manifest.yaml` filename, sits at `semconv/` where Weaver would scan `templates/**/*.yaml`, or uses a placeholder/truncated `registry_path`.
 * **No deprecated subcommands & required V2 CLI flags:** Flag any script, doc, or CI workflow calling `weaver registry resolve` or `weaver registry search`. Require `--v2` on `weaver registry check`, `weaver registry package`, and `weaver registry generate`, and positional `<TARGET> <OUTPUT>` on `generate` (`-t ./semconv/templates cue ./cue.mod/gen/otel_semconv`, not `-o`).
 * **Version drift:** Compare `otel_semconv.ref` in `contracts/registry.cue` against the core dependency version pinned inside `semantic-conventions-genai`'s `model/manifest.yaml` (`main` pins `v1.46.0`; tag `v0.1.0` pinned `v1.45.0`).
 * **Schema format mismatch:** Confirm `weaver registry json-schema` is *not* misused as an attribute schema exporter (it only emits schemas for Weaver's own document formats).
@@ -56,7 +56,7 @@ Audit and report concrete findings (pass/fail + exact line/command evidence) on 
   * Validate proposal syntax (`#[...]`, `func(...) -> ...`, `try { ... }`, `||` short-circuiting, strict embedding `#A...`) directly with `cue vet -c` rather than assuming draft proposal examples compile verbatim.
 * Verify `cue.mod/gen/otel_semconv/semconv_gen.cue` imports cleanly into `contracts/agy/telemetry_contracts.cue` without circular imports or unintended closed-struct conflicts.
 
-### 5. `rust-script` Bridge & Go Runtime Parity
+### 5. `cargo +nightly -Zscript` Bridge & Go Runtime Parity
 
 * Check that `scripts/weaver_resolve_and_check.rs` struct fields (`WeaverBridgeRequest`, `WeaverBridgeResponse`) match the exact CUE definitions in `contracts/common`.
 * Confirm exit codes, JSON diagnostics (`--diagnostic-format json`), and failure short-circuiting (`check` → `package` → `generate`).
@@ -75,4 +75,4 @@ Return a concise, evidence-backed report organized as:
 
 * Do **not** commit generated output drift without running `cue fmt` and `cue vet -c`.
 * Do **not** invent placeholder URLs, versions, or attribute keys; verify against live CLI output or pinned manifests.
-* Do **not** switch `rust-script` (```` //! ```cargo ````) to `cargo +nightly -Zscript` (`---` frontmatter) unless explicitly requested; keep `#RustRunner` in `contracts/registry.cue` in sync with whichever runner is used.
+* Keep `scripts/weaver_resolve_and_check.rs` on RFC 3502 `cargo +nightly -Zscript` (`---` frontmatter) and keep `#RustRunner` in `contracts/registry.cue` (`"cargo-script"`) in sync with whichever runner is used.

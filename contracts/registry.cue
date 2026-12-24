@@ -28,7 +28,7 @@
 
 //   - Split `_jsonSchemaRefs` guard into chained `if` clauses for omitted optional `u.url`
 
-//   - Pinned `ref` on `otel_weaver`, `otel_weaver_packages`, and `otel_semconv_genai`; updated notes to `semconv/manifest.yaml`
+//   - Pinned `ref` on `otel_weaver`, `otel_weaver_packages`, and `otel_semconv_genai`; updated notes to `semconv/model/manifest.yaml`
 
 package contracts
 
@@ -565,7 +565,7 @@ registry: #StackRegistry & {
 
 					format: "weaver_yaml"
 
-					notes: "Aligned with semantic-conventions-genai dependency baseline; inherited transitively via Weaver semconv/manifest.yaml"
+					notes: "Aligned with semantic-conventions-genai dependency baseline; inherited transitively via Weaver semconv/model/manifest.yaml"
 
 				},
 
@@ -645,7 +645,7 @@ registry: #StackRegistry & {
 
 		weaver: {
 
-			role: "Weaver-first semantic convention checking, packaging, CUE/Go MiniJinja codegen, live-check auditing, and rust-script bridge"
+			role: "Weaver-first semantic convention checking, packaging, CUE/Go MiniJinja codegen, live-check auditing, and cargo -Zscript bridge"
 
 			contractDirs: ["contracts/common"]
 
@@ -693,11 +693,11 @@ registry: #StackRegistry & {
 
 					format: "cli_json"
 
-					runner: "rust-script"
+					runner: "cargo-script"
 
 					url: "https://rust-lang.github.io/rfcs/3502-cargo-script.html"
 
-					notes: "Pinned to standalone `rust-script` (`//! ```cargo` manifest) executing `weaver registry check`, `weaver registry package`, and `weaver registry generate` (replacing deprecated `resolve`) to emit cue.mod/gen/otel_semconv/semconv_gen.cue and Go constants directly from the materialized schema via stdin/stdout JSON matching #WeaverBridgeRequest and #WeaverBridgeResponse; switch runner to `cargo-script` if adopting `cargo +nightly -Zscript` (`---` frontmatter)"
+					notes: "Pinned to RFC 3502 `cargo +nightly -Zscript` (`---` frontmatter) executing `weaver registry check --v2`, `weaver registry package --v2`, and `weaver registry generate --v2` (replacing deprecated `resolve`) to emit cue.mod/gen/otel_semconv/semconv_gen.cue and Go constants directly from the materialized schema via stdin/stdout JSON matching #WeaverBridgeRequest and #WeaverBridgeResponse"
 
 				},
 
@@ -725,7 +725,7 @@ registry: #StackRegistry & {
 
 					format: "weaver_yaml"
 
-					notes: "Single direct dependency in semconv/manifest.yaml; main (0.2.0-unreleased) pins open-telemetry/semantic-conventions v1.46.0 (tag v0.1.0 pinned v1.45.0), replacing legacy registry_manifest.yaml"
+					notes: "Single direct dependency in semconv/model/manifest.yaml; main (0.2.0-unreleased) pins open-telemetry/semantic-conventions v1.46.0 (tag v0.1.0 pinned v1.45.0), replacing legacy registry_manifest.yaml"
 
 				},
 
