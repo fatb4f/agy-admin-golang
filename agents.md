@@ -10,10 +10,10 @@ Instructions for `agy` (and any automated coding/review agent) auditing or modif
 
 1. `contracts/registry.cue` (**v0.0.5**) — single source of truth for:
    * All 10 domains (`_domainCount: 10`).
-   * `cueExperiments: ["functions", "openlists", "try", "shortcircuit", "embed"]`.
+   * `cueExperiments: ["functions", "openlists", "try", "shortcircuit"]` (`embed` is a global experiment stable since `v0.14.0`, not a per-file experiment).
    * Derived views: `allGoSubPackages`, `allJsonSchemas`, `allWeaverUpstreams`.
 2. `scripts/weaver_resolve_and_check.rs` — standalone `rust-script` (```` //! ```cargo ````) bridge wrapping `weaver registry check | package | generate`.
-3. `semconv/registry_manifest.yaml` — Weaver V2 manifest defining `agy.*` conventions.
+3. `semconv/manifest.yaml` — Weaver V2 definition manifest (`file_format: definition_manifest/2.0`) defining `agy.*` conventions.
 4. `semconv/templates/registry/cue/{weaver.yaml,semconv.cue.j2}` — MiniJinja projection into `cue.mod/gen/otel_semconv/semconv_gen.cue`.
 5. `contracts/agy/telemetry_contracts.cue` — CUE v0.18.1 policy and function-contract layer.
 
@@ -31,14 +31,14 @@ Audit and report concrete findings (pass/fail + exact line/command evidence) on 
 
 ### 2. Weaver Dependency & CLI Lifecycle
 
-* **Single-dependency rule:** Verify `semconv/registry_manifest.yaml` declares **only one** direct dependency (`semantic-conventions-genai`), inheriting `open-telemetry/semantic-conventions` (`v1.46.0`) transitively. Flag any manifest that lists both as sibling dependencies or uses a placeholder/truncated `registry_path`.
-* **No deprecated subcommands:** Flag any script, doc, or CI workflow calling `weaver registry resolve` or `weaver registry search`. Require `weaver registry check`, `weaver registry package`, and `weaver registry generate`.
-* **Version drift:** Compare `otel_semconv.ref` in `contracts/registry.cue` against the core dependency version pinned inside `semantic-conventions-genai`'s manifest.
+* **Single-dependency rule:** Verify `semconv/manifest.yaml` uses `file_format: definition_manifest/2.0` and declares **only one** direct dependency (`semantic-conventions-genai`), inheriting `open-telemetry/semantic-conventions` (`v1.46.0`) transitively. Flag any manifest that lists both as sibling dependencies, uses the legacy `registry_manifest.yaml` filename, or uses a placeholder/truncated `registry_path`.
+* **No deprecated subcommands & required V2 CLI flags:** Flag any script, doc, or CI workflow calling `weaver registry resolve` or `weaver registry search`. Require `--v2` on `weaver registry check`, `weaver registry package`, and `weaver registry generate`, and positional `<TARGET> <OUTPUT>` on `generate` (`-t ./semconv/templates cue ./cue.mod/gen/otel_semconv`, not `-o`).
+* **Version drift:** Compare `otel_semconv.ref` in `contracts/registry.cue` against the core dependency version pinned inside `semantic-conventions-genai`'s `model/manifest.yaml` (`main` pins `v1.46.0`; tag `v0.1.0` pinned `v1.45.0`).
 * **Schema format mismatch:** Confirm `weaver registry json-schema` is *not* misused as an attribute schema exporter (it only emits schemas for Weaver's own document formats).
 
 ### 3. MiniJinja Template ↔ Weaver Schema Version Alignment
 
-* Inspect the installed `weaver --version` and whether `registry generate` passes a **V2 materialized schema** (`ctx.attribute_catalog`, `ctx.registry.spans`) or a **V1 resolved schema** (`ctx.groups`).
+* Inspect the installed `weaver --version` and whether `registry generate --v2` passes a **V2 materialized (forge) schema** (`ctx.registry.attributes`, `ctx.registry.spans` with inlined attribute definitions; distinct from the packaged **V2 resolved schema**, which stores `attribute_catalog` + integer `base` indexes) or a **V1 resolved schema** (`ctx.groups`, legacy default without `--v2`).
 * Ensure `semconv.cue.j2` matches that exact context shape and handles:
   * Enum attributes (`type.members` → CUE disjunctions).
   * Primitives & array types (`string`, `int`, `double`, `boolean`, `string[]`, `int[]`, `double[]`, `boolean[]`).
@@ -51,7 +51,8 @@ Audit and report concrete findings (pass/fail + exact line/command evidence) on 
 * Verify the installed `cue version` and `cue.mod/module.cue` `language.version` both match `v0.18.1` (or report exact drift).
 * Check every `@experiment(...)` header in `contracts/`:
   * Verify which flags (`functions`, `openlists`, `try`, `shortcircuit`) are supported by the installed `cue` binary via `cue help experiments`.
-  * Confirm `embed` does not trigger warnings or unnecessary headers if already stable.
+  * Confirm `@experiment(embed)` is **never** used (`embed` is global and stable since `v0.14.0`; `@experiment(embed)` fails with `unknown experiment "embed"` in `cue v0.18.1`).
+  * Verify `aliasv2` postfix syntax (`~X` / `~(K,V)` — e.g., `[#DomainID]~(ID, _)`, not `[ID=#DomainID]`) and `explicitopen` (`#A...`), both stable in `v0.18.0+`.
   * Validate proposal syntax (`#[...]`, `func(...) -> ...`, `try { ... }`, `||` short-circuiting, strict embedding `#A...`) directly with `cue vet -c` rather than assuming draft proposal examples compile verbatim.
 * Verify `cue.mod/gen/otel_semconv/semconv_gen.cue` imports cleanly into `contracts/agy/telemetry_contracts.cue` without circular imports or unintended closed-struct conflicts.
 
