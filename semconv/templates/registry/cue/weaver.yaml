@@ -1,0 +1,9 @@
+# semconv/templates/registry/cue/weaver.yaml
+params:
+  cue_package: otel_semconv
+
+templates:
+  - template: "semconv.cue.j2"
+    filter: '{schema_url: .schema_url, attributes: (((.registry.attributes // []) + ([(.dependencies // {})[] | .registry.attributes // []] | add // []) + ([(.registry.spans // [])[] | .attributes // []] | add // [])) | unique_by(.key)), spans: ((.registry.spans // []) | unique_by(.type))}'
+    application_mode: single
+    file_name: "semconv_gen.cue"

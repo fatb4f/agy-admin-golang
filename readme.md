@@ -5,7 +5,7 @@ This repository defines the **Weaver-first → CUE unification** contract pipeli
 ## Architecture & Four-Stage Flow
 
 ```text
-Stage 1: semconv/manifest.yaml
+Stage 1: semconv/model/manifest.yaml
    └─ Single direct dependency on semantic-conventions-genai
       (transitively pulls core semantic-conventions v1.46.0)
           │
@@ -33,8 +33,8 @@ Stage 4: Go Runtime Evaluation (cue_go_api)
 | Path | Purpose |
 | --- | --- |
 | `contracts/registry.cue` | Unified v0.0.5 registry covering all 10 domains (`git`, `github`, `gh`, `cue`, `cue_go_api`, `otel`, `weaver`, `genai`, `agy_cli`, `agy_desktop`), `cueExperiments`, and derived views (`allGoSubPackages`, `allJsonSchemas`, `allWeaverUpstreams`). |
-| `scripts/weaver_resolve_and_check.rs` | Standalone `rust-script` (```` //! ```cargo ````) bridge matching `#WeaverBridgeRequest` / `#WeaverBridgeResponse`; executes `weaver registry check`, `package`, and `generate`. |
-| `semconv/manifest.yaml` | Local `agy.*` Weaver V2 registry definition manifest (`file_format: definition_manifest/2.0`) declaring `semantic-conventions-genai` as its single direct dependency. |
+| `scripts/weaver_resolve_and_check.rs` | RFC 3502 `cargo +nightly -Zscript` (`---` frontmatter) bridge matching `#WeaverBridgeRequest` / `#WeaverBridgeResponse`; executes `weaver registry check --v2`, `package --v2`, and `generate --v2`. |
+| `semconv/model/manifest.yaml` | Local `agy.*` Weaver V2 registry definition manifest (`file_format: definition_manifest/2.0`) declaring `semantic-conventions-genai` as its single direct dependency. Isolated under `model/` so `weaver` does not parse `semconv/templates/**/*.yaml` as semconv YAML. |
 | `semconv/templates/registry/cue/` | Weaver Forge config (`weaver.yaml`) and MiniJinja template (`semconv.cue.j2`) emitting `semconv_gen.cue`. |
 | `contracts/agy/telemetry_contracts.cue` | CUE v0.18.1 policy and function-contract layer unifying Weaver-generated semconv types with `agy` runtime rules. |
 
@@ -43,7 +43,7 @@ Stage 4: Go Runtime Evaluation (cue_go_api)
 Weaver V2 definition manifests currently support **at most one direct dependency**. Declare `open-telemetry/semantic-conventions-genai` so Weaver inherits `open-telemetry/semantic-conventions` (`v1.46.0`) transitively:
 
 ```yaml
-# semconv/manifest.yaml
+# semconv/model/manifest.yaml
 file_format: definition_manifest/2.0
 schema_url: https://github.com/agy-admin/agy-admin-go/schemas/0.1.0
 stability: development
@@ -91,22 +91,28 @@ cueExperiments: ["functions", "openlists", "try", "shortcircuit"]
 
 ## Stage 4: Baseline Validation Commands
 
-Run sequentially or invoke via `rust-script scripts/weaver_resolve_and_check.rs`:
+Run sequentially or invoke via `cargo +nightly -Zscript scripts/weaver_resolve_and_check.rs`:
 
 ```bash
 # 1. Validate & package the Weaver registry (replaces deprecated `resolve`)
+#    Note: model/ is isolated from templates/ so Weaver does not scan weaver.yaml as semconv YAML.
 weaver registry check --v2 \
-  -r ./semconv \
+  -r ./semconv/model \
   -p ./upstream/opentelemetry-weaver-packages/policies \
   --diagnostic-format json
 
 weaver registry package --v2 \
-  -r ./semconv \
-  -o ./semconv/dist
+  --include-unreferenced \
+  -r ./semconv/model \
+  -o ./semconv/dist \
+  --resolved-registry-uri resolved.yaml
 
-# 2. Generate CUE contracts from the packaged/materialized registry
+# 2. Generate CUE contracts from the materialized V2 model
+#    (reading from ./semconv/dist requires published dependency schema_urls;
+#     local -dev/-unreleased dependencies resolve cleanly from ./semconv/model)
 weaver registry generate --v2 \
-  -r ./semconv/dist \
+  --include-unreferenced \
+  -r ./semconv/model \
   -t ./semconv/templates \
   cue \
   ./cue.mod/gen/otel_semconv
@@ -117,6 +123,10 @@ cue vet -c ./contracts/...
 ```
 
 For runtime evaluation (`cue_go_api`), confirm `cue.mod/module.cue` specifies `language: version: "v0.18.1"` and pass both `cue.mod/gen/otel_semconv/semconv_gen.cue` and `contracts/...` through `embed.FS` into `load.Config.Overlay`.
+
+### Interactive Shell Setup (`.envrc`)
+
+An optional [`.envrc`](.envrc) sets toolchain overrides (`RUSTC_WRAPPER`, `CARGO_TARGET_X86_64_UNKNOWN_LINUX_GNU_LINKER`, `WEAVER_BIN`), adds `./scripts` to `PATH`, and warns via `watch_file` / `log_error` if `cue.mod/gen/otel_semconv/semconv_gen.cue` is missing. It never mutates generated CUE files or runs `weaver` on directory entry, keeping worktree switching fast and CI reproducible without `direnv`.
 
 ## Sync Discovery Views in `contracts/registry.cue`
 
