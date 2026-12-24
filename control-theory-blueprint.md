@@ -1,6 +1,6 @@
 # Systems Engineering & Control Theory Blueprint (v0.0.2)
 
-**Baseline:** `contracts/registry.cue` **v0.0.5** (`agy-admin/agy-admin-go`, CUE `v0.18.*`, Weaver-first pipeline)\
+**Baseline:** `contracts/registry.cue` **v0.0.5** (`github.com/agy-admin/agy-admin-go@v0`, CUE `v0.18.*`, Weaver-first pipeline)\
 **Scope:** Closed-loop architectural model of the 10 registry domains across build-time schema compilation, runtime policy enforcement, and telemetry feedback.
 
 > **Version note:** No prior `v0.0.1` blueprint is attached in this workspace; this `v0.0.2` document is grounded directly in `contracts/registry.cue` **v0.0.5**, `scripts/weaver_resolve_and_check.rs`, `README.md`, and `AGENTS.md`.
@@ -34,8 +34,8 @@ flowchart LR
 
 | Control Role | Registry Domain(s) | Signal / Artifact | Primary Mechanism |
 | --- | --- | --- | --- |
-| **Setpoint / Reference $r(t)$** | `cue`, `weaver` | `contracts/registry.cue` (`v0.0.5`), `semconv/registry_manifest.yaml` | Defines admissible states (`_domainCount: 10`, regex invariants, `cueExperiments`, single-dependency `semantic-conventions-genai` → `v1.46.0`). |
-| **Error Comparator $e(t) = r(t) - \hat{y}(t)$** | `cue`, `cue_go_api` | Lattice unification bottom (\`\_ | \_`), `@experiment(functions)\` predicates |
+| **Setpoint / Reference $r(t)$** | `cue`, `weaver` | `contracts/registry.cue` (`v0.0.5`), `semconv/model/manifest.yaml` | Defines admissible states (`_domainCount: 10`, regex invariants, `cueExperiments`, single-dependency `semantic-conventions-genai` → `v1.46.0`). |
+| **Error Comparator $e(t) = r(t) - \hat{y}(t)$** | `cue`, `cue_go_api` | Lattice unification bottom (<code>_&#124;_</code>), `@experiment(functions)` predicates | Detects schema/policy contradictions via `cue vet -c` and runtime `cue_go_api` validation gates. |
 | **Controller $C(s)$** | `cue_go_api`, `agy_desktop` | Policy decisions, permission presets (`Request Review`, `Auto`, `Turbo`), `Restricted Mode` | Maps contract errors and risk posture to allow/deny/block commands before side effects occur. |
 | **Actuators $u(t)$** | `git`, `github`, `gh`, `agy_cli`, `agy_desktop` | Local commits/worktrees (`go-git/v5`), REST/GraphQL (`go-github/v68`, `githubv4`), PR/merge gates (`go-gh/v2`), `agy -p`, Desktop sidecars | Mutates repository, collaboration, and automation state strictly through typed, contract-projected APIs. |
 | **Sensors $y(t)$** | `otel`, `genai`, `agy_cli` | Spans, metrics, logs (`go.opentelemetry.io/otel v1.34.0`, `otelhttp v0.59.0`), `execute_tool` attributes, NDJSON events (`init`, `step_update`, `result`) | Captures execution trace, status, duration, turn count, usage, and redaction compliance. |
@@ -83,11 +83,11 @@ flowchart LR
 
 | Disturbance $d(t)$ | Affected Domains | Control Mechanism | Residual Risk / Watch Item |
 | --- | --- | --- | --- |
-| **Upstream version skew** | `otel`, `genai`, `weaver` | Pin `otel_semconv.ref: "v1.46.0"` matching `semantic-conventions-genai`'s dependency; single direct dependency in `registry_manifest.yaml`. | Track manifest updates whenever bumping `semantic-conventions-genai`. |
-| **Deprecated CLI drift** | `weaver` | `rust_script_runner` enforces `check \| package \| generate` (blocks `resolve`). | Keep `#RustRunner` aligned with actual runner (`rust-script` vs `cargo-script`). |
+| **Upstream version skew** | `otel`, `genai`, `weaver` | Pin `otel_semconv.ref: "v1.46.0"` matching `semantic-conventions-genai`'s dependency; single direct dependency in `semconv/model/manifest.yaml`. | Track manifest updates whenever bumping `semantic-conventions-genai` (`main` pins `v1.46.0`; tag `v0.1.0` pinned `v1.45.0`). |
+| **Deprecated CLI drift** | `weaver` | `rust_script_runner` (`cargo +nightly -Zscript`) enforces `check --v2 \| package --v2 \| generate --v2` (blocks `resolve`). | Keep `#RustRunner` aligned with actual runner (`"cargo-script"` vs `"rust-script"`). |
 | **Malformed registry URLs** | `genai`, `agy_cli`, `agy_desktop` | `#RepoURL` and `url` regexes enforced by `cue vet -c` (v0.0.5 strips Markdown wrappers). | Ensure sync scripts fail fast if `allJsonSchemas` yields 0 entries. |
-| **CUE experiment churn** | `cue`, `cue_go_api` | Explicit `cueExperiments` list in `registry.cue`; per-file `@experiment(...)` opt-in. | Confirm `embed` stability and `v0.18.1` support for `functions`, `openlists`, `try`, `shortcircuit` via `cue help experiments`. |
-| **V1/V2 Weaver template mismatch** | `weaver`, `otel` | Match `semconv.cue.j2` context keys (`ctx.attribute_catalog` + `ctx.registry.spans` for V2 vs `ctx.groups` for V1). | Pin Weaver binary version in CI to prevent silent template breaks. |
+| **CUE experiment churn** | `cue`, `cue_go_api` | Explicit `cueExperiments` list (`functions`, `openlists`, `try`, `shortcircuit`) in `registry.cue`; per-file `@experiment(...)` opt-in. | `embed` is global/stable since `v0.14.0` (never use `@experiment(embed)`); `aliasv2` (`~(K,V)`) and `explicitopen` (`#A...`) are stable in `v0.18.0+`. |
+| **V1/V2 Weaver template mismatch** | `weaver`, `otel` | Pass `--v2` and match `semconv.cue.j2` context keys (`ctx.registry.attributes` + `ctx.registry.spans` with inlined definitions in materialized V2 schema vs `ctx.groups` in V1). | Pin Weaver binary version (`v0.30.0`) in CI to prevent silent template breaks. |
 | **Telemetry feedback loop (self-ingestion)** | `weaver`, `otel` | Separate OTLP log export destination from `live-check` listener endpoint. | Current Weaver enforces startup check against self-looping logs endpoint. |
 | **Unredacted GenAI payload leak** | `genai`, `otel` | Feedforward `#DefaultRedactedKeys` + `#ValidateSpanExport` gate prior to span export. | Audit `execute_tool` span attributes in `live-check` integration tests. |
 
@@ -127,8 +127,8 @@ flowchart LR
 | Gate | Command / Harness | Expected Steady-State Outcome |
 | --- | --- | --- |
 | **G1 — Registry Structural Gate** | `cue vet -c ./contracts/...` | Exit `0`; `_domainCount == 10`; all regexes pass; `allJsonSchemas` & `allWeaverUpstreams` non-empty. |
-| **G2 — Weaver Static & Policy Gate** | `weaver registry check -r ./semconv -p ./upstream/opentelemetry-weaver-packages/policies --diagnostic-format json` | Exit `0`; zero blocking naming, stability, or backwards-compatibility violations. |
-| **G3 — Package & Projection Gate** | `rust-script scripts/weaver_resolve_and_check.rs` | `#WeaverBridgeResponse.ok == true`; emits packaged artifact + `cue.mod/gen/otel_semconv/semconv_gen.cue`. |
-| **G4 — Runtime Parity Gate** | `go test ./...` (`cuelang.org/go v0.18.1`, `embed.FS` + `load.Config.Overlay`) | Runtime validation verdicts match `cue vet -c` identically on valid and failing fixtures (e.g., redaction leak test). |
+| **G2 — Weaver Static & Policy Gate** | `weaver registry check --v2 -r ./semconv/model -p ./upstream/opentelemetry-weaver-packages/policies --diagnostic-format json` | Exit `0`; zero blocking naming, stability, or backwards-compatibility violations. |
+| **G3 — Package & Projection Gate** | `cargo +nightly -Zscript scripts/weaver_resolve_and_check.rs` | `#WeaverBridgeResponse.ok == true`; emits packaged artifact (`semconv/dist/`) + `cue.mod/gen/otel_semconv/semconv_gen.cue`. |
+| **G4 — Runtime Parity Gate** | `just test` (`go test -v ./...`, `cuelang.org/go v0.18.1`, `pkg/guard` native `load.Config.FS`) | Runtime validation verdicts match `just vet` (`cue vet -c ./...`, including `integrity.cue`) identically on valid and failing fixtures (e.g., redaction leak test). |
 | **G5 — Live-Check Closed-Loop Gate** | `weaver registry live-check` against integration test OTLP stream | Zero unmapped required attributes or invalid enum values on `execute_tool` spans. |
 | **G6 — CLI Plugin Gate** | `agy plugin validate --strict` | Draft 2020-12 manifest, `mcp_config.json`, and `hooks.json` conform to projected `plugin_gen.cue`. |

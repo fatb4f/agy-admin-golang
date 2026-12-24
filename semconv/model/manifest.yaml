@@ -1,0 +1,8 @@
+# semconv/model/manifest.yaml
+file_format: definition_manifest/2.0
+schema_url: https://github.com/agy-admin/agy-admin-go/schemas/0.1.0
+stability: development
+description: Custom agy.* telemetry conventions extending GenAI and core OTel conventions.
+dependencies:
+  - schema_url: https://opentelemetry.io/schemas/semconv-genai-dev/0.2.0-unreleased
+    registry_path: https://github.com/open-telemetry/semantic-conventions-genai.git@main[model]
