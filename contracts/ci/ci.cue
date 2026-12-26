@@ -343,13 +343,13 @@ evaluateMergeReadiness: #EvaluateMergeReadinessFn & (func(ev: #CIEvidence, polic
 			"REST check-run '\(r.name)' is not completed (status=\(r.status))"
 		},
 		for r in ev.restCheckRuns
-		if r.status == "completed" && r.conclusion == "stale" {
-			"REST check-run '\(r.name)' conclusion is stale"
+		if r.status == "completed" && (r.conclusion == null || r.conclusion == "stale") {
+			"REST check-run '\(r.name)' has missing or stale conclusion"
 		},
 	]
 	let _restRunRejects = [
 		for r in ev.restCheckRuns
-		if r.status == "completed" && r.conclusion != "success" && r.conclusion != "stale" &&
+		if r.status == "completed" && r.conclusion != null && r.conclusion != "success" && r.conclusion != "stale" &&
 			(policy.requireAllObservedChecksPass || list.Contains(policy.requiredContexts, r.name)) {
 			"REST check-run '\(r.name)' failed or non-success (conclusion=\(r.conclusion))"
 		},
@@ -357,18 +357,22 @@ evaluateMergeReadiness: #EvaluateMergeReadinessFn & (func(ev: #CIEvidence, polic
 
 	let _restSuiteHolds = [
 		for s in ev.restCheckSuites
-		if s.status != "completed" {
+		if s.status == null {
+			"REST check-suite \(s.id) has missing status"
+		},
+		for s in ev.restCheckSuites
+		if s.status != null && s.status != "completed" {
 			"REST check-suite \(s.id) is not completed (status=\(s.status))"
 		},
 		for s in ev.restCheckSuites
-		if s.status == "completed" && s.conclusion == "stale" {
-			"REST check-suite \(s.id) conclusion is stale"
+		if s.status == "completed" && (s.conclusion == null || s.conclusion == "stale") {
+			"REST check-suite \(s.id) has missing or stale conclusion"
 		},
 	]
 	let _restSuiteRejects = [
 		for s in ev.restCheckSuites
 		if policy.requireAllObservedChecksPass && s.status == "completed" &&
-			s.conclusion != "success" && s.conclusion != "stale" {
+			s.conclusion != null && s.conclusion != "success" && s.conclusion != "stale" {
 			"REST check-suite \(s.id) failed or non-success (conclusion=\(s.conclusion))"
 		},
 	]
@@ -505,7 +509,9 @@ evaluateMergeReadiness: #EvaluateMergeReadinessFn & (func(ev: #CIEvidence, polic
 		let _name = {
 			try {
 				_n: c.name?
-				v:  *_n | string
+				if _n != _|_ && _n != null && _n != "" {
+					v: _n
+				}
 			}
 			v: *"<unnamed>" | string
 		}.v
@@ -716,6 +722,7 @@ evaluateMergeReadiness: #EvaluateMergeReadinessFn & (func(ev: #CIEvidence, polic
 		if policy.requireTelemetrySignOff && _hasTelemetry &&
 			(ev.telemetry.contractSpan.attributes["agy.conversation.id"] != ev.telemetry.conversationId ||
 				ev.telemetry.contractSpan.attributes["agy.surface"] != ev.telemetry.surface ||
+				ev.telemetry.contractSpan.attributes["agy.contract.package"] != ev.telemetry.contractPackage ||
 				!ev.telemetry.contractSpan.attributes["agy.contract.admitted"]) {
 			"telemetry.contractSpan attributes conflict with sign-off or admitted=false"
 		},
@@ -1178,4 +1185,281 @@ _redactionFailureRejects: evaluateMergeReadiness({
 }, defaultCheckGatePolicy) & {
 	eligible: false
 	decision: "REJECT"
+}
+
+_cliNamedFailRejects: evaluateMergeReadiness({
+	targetCommit:          _sampleEvidence.targetCommit
+	baseCommit:            _sampleEvidence.baseCommit
+	expectedBaseRef:       _sampleEvidence.expectedBaseRef
+	impl:                  _sampleEvidence.impl
+	graphqlCheckRuns:      _sampleEvidence.graphqlCheckRuns
+	graphqlStatusContexts: _sampleEvidence.graphqlStatusContexts
+	graphqlRollup:         _sampleEvidence.graphqlRollup
+	branchProtection:      _sampleEvidence.branchProtection
+	telemetry:             _sampleEvidence.telemetry
+	requestedMergeMethod:  _sampleEvidence.requestedMergeMethod
+	cliChecks: {
+		headSha:  _sampleHeadCommit
+		exitCode: 1
+		checks: [
+			{name: "cue-vet", bucket: "fail", state: "FAILURE"},
+			{name: "go-test", bucket: "pass", state: "SUCCESS"},
+			{name: "policy-gate", bucket: "pass", state: "SUCCESS"},
+		]
+	}
+}, defaultCheckGatePolicy) & {
+	eligible: false
+	decision: "REJECT"
+	rejectReasons: [
+		"gh pr checks exited with unexpected code 1",
+		"gh pr checks item 'cue-vet' is non-passing",
+	]
+}
+
+_cliNamedCancelRejects: evaluateMergeReadiness({
+	targetCommit:          _sampleEvidence.targetCommit
+	baseCommit:            _sampleEvidence.baseCommit
+	expectedBaseRef:       _sampleEvidence.expectedBaseRef
+	impl:                  _sampleEvidence.impl
+	graphqlCheckRuns:      _sampleEvidence.graphqlCheckRuns
+	graphqlStatusContexts: _sampleEvidence.graphqlStatusContexts
+	graphqlRollup:         _sampleEvidence.graphqlRollup
+	branchProtection:      _sampleEvidence.branchProtection
+	telemetry:             _sampleEvidence.telemetry
+	requestedMergeMethod:  _sampleEvidence.requestedMergeMethod
+	cliChecks: {
+		headSha:  _sampleHeadCommit
+		exitCode: 0
+		checks: [
+			{name: "cue-vet", bucket: "pass", state: "SUCCESS"},
+			{name: "go-test", bucket: "pass", state: "SUCCESS"},
+			{name: "extra", bucket: "cancel", state: "CANCELLED"},
+		]
+	}
+}, defaultCheckGatePolicy) & {
+	eligible: false
+	decision: "REJECT"
+	rejectReasons: [
+		"gh pr checks item 'extra' is non-passing",
+	]
+}
+
+_cliNamedSkippingRejects: evaluateMergeReadiness({
+	targetCommit:          _sampleEvidence.targetCommit
+	baseCommit:            _sampleEvidence.baseCommit
+	expectedBaseRef:       _sampleEvidence.expectedBaseRef
+	impl:                  _sampleEvidence.impl
+	graphqlCheckRuns:      _sampleEvidence.graphqlCheckRuns
+	graphqlStatusContexts: _sampleEvidence.graphqlStatusContexts
+	graphqlRollup:         _sampleEvidence.graphqlRollup
+	branchProtection:      _sampleEvidence.branchProtection
+	telemetry:             _sampleEvidence.telemetry
+	requestedMergeMethod:  _sampleEvidence.requestedMergeMethod
+	cliChecks: {
+		headSha:  _sampleHeadCommit
+		exitCode: 0
+		checks: [
+			{name: "cue-vet", bucket: "pass", state: "SUCCESS"},
+			{name: "go-test", bucket: "pass", state: "SUCCESS"},
+			{name: "extra", bucket: "skipping", state: "SKIPPED"},
+		]
+	}
+}, defaultCheckGatePolicy) & {
+	eligible: false
+	decision: "REJECT"
+	rejectReasons: [
+		"gh pr checks item 'extra' is non-passing",
+	]
+}
+
+_cliUnnamedFailRejects: evaluateMergeReadiness({
+	targetCommit:          _sampleEvidence.targetCommit
+	baseCommit:            _sampleEvidence.baseCommit
+	expectedBaseRef:       _sampleEvidence.expectedBaseRef
+	impl:                  _sampleEvidence.impl
+	graphqlCheckRuns:      _sampleEvidence.graphqlCheckRuns
+	graphqlStatusContexts: _sampleEvidence.graphqlStatusContexts
+	graphqlRollup:         _sampleEvidence.graphqlRollup
+	branchProtection:      _sampleEvidence.branchProtection
+	telemetry:             _sampleEvidence.telemetry
+	requestedMergeMethod:  _sampleEvidence.requestedMergeMethod
+	cliChecks: {
+		headSha:  _sampleHeadCommit
+		exitCode: 0
+		checks: [
+			{name: "cue-vet", bucket: "pass", state: "SUCCESS"},
+			{name: "go-test", bucket: "pass", state: "SUCCESS"},
+			{bucket: "fail", state: "FAILURE"},
+		]
+	}
+}, defaultCheckGatePolicy) & {
+	eligible: false
+	decision: "REJECT"
+	rejectReasons: [
+		"gh pr checks item '<unnamed>' is non-passing",
+	]
+}
+
+_sampleRestRepo: {
+	archive_url:       "https://api.github.com/repos/example-org/example-repo/{archive_format}{/ref}"
+	assignees_url:     "https://api.github.com/repos/example-org/example-repo/assignees{/user}"
+	blobs_url:         "https://api.github.com/repos/example-org/example-repo/git/blobs{/sha}"
+	branches_url:      "https://api.github.com/repos/example-org/example-repo/branches{/branch}"
+	collaborators_url: "https://api.github.com/repos/example-org/example-repo/collaborators{/collaborator}"
+	comments_url:      "https://api.github.com/repos/example-org/example-repo/comments{/number}"
+	commits_url:       "https://api.github.com/repos/example-org/example-repo/commits{/sha}"
+	compare_url:       "https://api.github.com/repos/example-org/example-repo/compare/{base}...{head}"
+	contents_url:      "https://api.github.com/repos/example-org/example-repo/contents/{+path}"
+	contributors_url:  "https://api.github.com/repos/example-org/example-repo/contributors"
+	deployments_url:   "https://api.github.com/repos/example-org/example-repo/deployments"
+	description:       null
+	downloads_url:     "https://api.github.com/repos/example-org/example-repo/downloads"
+	events_url:        "https://api.github.com/repos/example-org/example-repo/events"
+	fork:              false
+	forks_url:         "https://api.github.com/repos/example-org/example-repo/forks"
+	full_name:         "example-org/example-repo"
+	git_commits_url:   "https://api.github.com/repos/example-org/example-repo/git/commits{/sha}"
+	git_refs_url:      "https://api.github.com/repos/example-org/example-repo/git/refs{/sha}"
+	git_tags_url:      "https://api.github.com/repos/example-org/example-repo/git/tags{/sha}"
+	hooks_url:         "https://api.github.com/repos/example-org/example-repo/hooks"
+	html_url:          "https://github.com/example-org/example-repo"
+	id:                1
+	issue_comment_url: "https://api.github.com/repos/example-org/example-repo/issues/comments{/number}"
+	issue_events_url:  "https://api.github.com/repos/example-org/example-repo/issues/events{/number}"
+	issues_url:        "https://api.github.com/repos/example-org/example-repo/issues{/number}"
+	keys_url:          "https://api.github.com/repos/example-org/example-repo/keys{/key_id}"
+	labels_url:        "https://api.github.com/repos/example-org/example-repo/labels{/name}"
+	languages_url:     "https://api.github.com/repos/example-org/example-repo/languages"
+	merges_url:        "https://api.github.com/repos/example-org/example-repo/merges"
+	milestones_url:    "https://api.github.com/repos/example-org/example-repo/milestones{/number}"
+	name:              "example-repo"
+	node_id:           "R_synth_001"
+	notifications_url: "https://api.github.com/repos/example-org/example-repo/notifications{?since,all,participating}"
+	owner: {
+		avatar_url:          "https://avatars.githubusercontent.com/u/1"
+		events_url:          "https://api.github.com/users/example-org/events{/privacy}"
+		followers_url:       "https://api.github.com/users/example-org/followers"
+		following_url:       "https://api.github.com/users/example-org/following{/other_user}"
+		gists_url:           "https://api.github.com/users/example-org/gists{/gist_id}"
+		gravatar_id:         null
+		html_url:            "https://github.com/example-org"
+		id:                  1
+		login:               "example-org"
+		node_id:             "O_synth_001"
+		organizations_url:   "https://api.github.com/users/example-org/orgs"
+		received_events_url: "https://api.github.com/users/example-org/received_events"
+		repos_url:           "https://api.github.com/users/example-org/repos"
+		site_admin:          false
+		starred_url:         "https://api.github.com/users/example-org/starred{/owner}{/repo}"
+		subscriptions_url:   "https://api.github.com/users/example-org/subscriptions"
+		type:                "Organization"
+		url:                 "https://api.github.com/users/example-org"
+	}
+	private:          true
+	pulls_url:        "https://api.github.com/repos/example-org/example-repo/pulls{/number}"
+	releases_url:     "https://api.github.com/repos/example-org/example-repo/releases{/id}"
+	stargazers_url:   "https://api.github.com/repos/example-org/example-repo/stargazers"
+	statuses_url:     "https://api.github.com/repos/example-org/example-repo/statuses/{sha}"
+	subscribers_url:  "https://api.github.com/repos/example-org/example-repo/subscribers"
+	subscription_url: "https://api.github.com/repos/example-org/example-repo/subscription"
+	tags_url:         "https://api.github.com/repos/example-org/example-repo/tags"
+	teams_url:        "https://api.github.com/repos/example-org/example-repo/teams"
+	trees_url:        "https://api.github.com/repos/example-org/example-repo/git/trees{/sha}"
+	url:              "https://api.github.com/repos/example-org/example-repo"
+}
+
+_restRunNullConclusionHolds: evaluateMergeReadiness({
+	targetCommit:          _sampleEvidence.targetCommit
+	baseCommit:            _sampleEvidence.baseCommit
+	expectedBaseRef:       _sampleEvidence.expectedBaseRef
+	impl:                  _sampleEvidence.impl
+	graphqlCheckRuns:      _sampleEvidence.graphqlCheckRuns
+	graphqlStatusContexts: _sampleEvidence.graphqlStatusContexts
+	graphqlRollup:         _sampleEvidence.graphqlRollup
+	cliChecks:             _sampleEvidence.cliChecks
+	branchProtection:      _sampleEvidence.branchProtection
+	telemetry:             _sampleEvidence.telemetry
+	requestedMergeMethod:  _sampleEvidence.requestedMergeMethod
+	restCheckRuns: [
+		{
+			app:          null
+			check_suite:  null
+			completed_at: "2026-01-01T00:00:00Z"
+			conclusion:   null
+			details_url:  null
+			external_id:  null
+			head_sha:     _sampleHeadCommit
+			html_url:     null
+			id:           101
+			name:         "rest-null-check"
+			node_id:      "CR_synth_101"
+			output: {
+				annotations_count: 0
+				annotations_url:   "https://api.github.com/repos/example-org/example-repo/check-runs/101/annotations"
+				summary:           null
+				text:              null
+				title:             null
+			}
+			pull_requests: []
+			started_at:    "2026-01-01T00:00:00Z"
+			status:        "completed"
+			url:           "https://api.github.com/repos/example-org/example-repo/check-runs/101"
+		},
+	]
+}, defaultCheckGatePolicy) & {
+	eligible: false
+	decision: "HOLD"
+	holdReasons: [
+		"REST check-run 'rest-null-check' has missing or stale conclusion",
+	]
+	rejectReasons: []
+}
+
+_restSuiteNullConclusionHolds: evaluateMergeReadiness({
+	targetCommit:          _sampleEvidence.targetCommit
+	baseCommit:            _sampleEvidence.baseCommit
+	expectedBaseRef:       _sampleEvidence.expectedBaseRef
+	impl:                  _sampleEvidence.impl
+	graphqlCheckRuns:      _sampleEvidence.graphqlCheckRuns
+	graphqlStatusContexts: _sampleEvidence.graphqlStatusContexts
+	graphqlRollup:         _sampleEvidence.graphqlRollup
+	cliChecks:             _sampleEvidence.cliChecks
+	branchProtection:      _sampleEvidence.branchProtection
+	telemetry:             _sampleEvidence.telemetry
+	requestedMergeMethod:  _sampleEvidence.requestedMergeMethod
+	restCheckSuites: [
+		{
+			after:          null
+			app:            null
+			before:         null
+			check_runs_url: "https://api.github.com/repos/example-org/example-repo/check-suites/201/check-runs"
+			conclusion:     null
+			created_at:     "2026-01-01T00:00:00Z"
+			head_branch:    "feat/ci-contracts"
+			head_commit: {
+				author:    null
+				committer: null
+				id:        _sampleHeadCommit
+				message:   "feat: ci contracts"
+				timestamp: "2026-01-01T00:00:00Z"
+				tree_id:   _sampleBaseCommit
+			}
+			head_sha:                _sampleHeadCommit
+			id:                      201
+			latest_check_runs_count: 1
+			node_id:                 "CS_synth_201"
+			pull_requests:           []
+			repository:              _sampleRestRepo
+			status:                  "completed"
+			updated_at:              "2026-01-01T00:00:00Z"
+			url:                     "https://api.github.com/repos/example-org/example-repo/check-suites/201"
+		},
+	]
+}, defaultCheckGatePolicy) & {
+	eligible: false
+	decision: "HOLD"
+	holdReasons: [
+		"REST check-suite 201 has missing or stale conclusion",
+	]
+	rejectReasons: []
 }
