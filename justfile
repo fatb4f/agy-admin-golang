@@ -5,8 +5,11 @@ check: vet test
 
 # Authoritative CUE validation (including root integrity.cue @extern(embed) + contracts/...)
 vet:
-    cue fmt --check ./integrity.cue ./contracts/... ./cue.mod/gen/otel_semconv/semconv_gen.cue
+    cue fmt --check ./integrity.cue ./contracts/... ./cue.mod/gen/otel_semconv/semconv_gen.cue ./cue.mod/gen/github_api/...
     cue vet -c ./...
+    cue vet -c github.com/agy-admin/agy-admin-go/cue.mod/gen/github_api/rest
+    cue vet -c github.com/agy-admin/agy-admin-go/cue.mod/gen/github_api/graphql
+    cue vet -c github.com/agy-admin/agy-admin-go/cue.mod/gen/github_api/gh_cli
 
 # Export derived registry views (inspect without mutating)
 show-sync:
