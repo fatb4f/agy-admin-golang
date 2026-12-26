@@ -20,15 +20,15 @@ import (
 	"github.com/agy-admin/agy-admin-go/pkg/guard"
 )
 
-//go:embed cue.mod integrity.cue semconv/model/manifest.yaml semconv/templates/registry/cue/weaver.yaml contracts/*.cue contracts/common/*.cue contracts/agy/*.cue contracts/tree/*.cue contracts/worktree/*.cue
+//go:embed cue.mod integrity.cue semconv/model/manifest.yaml semconv/templates/registry/cue/weaver.yaml contracts/*.cue contracts/common/*.cue contracts/agy/*.cue contracts/tree/*.cue contracts/worktree/*.cue contracts/implementation/*.cue contracts/ci/*.cue
 var contractFS embed.FS
 
 func TestLoadConfigFSParity(t *testing.T) {
-	g, err := guard.LoadEmbeddedContracts(contractFS, ".", "./contracts", "./contracts/common", "./contracts/agy", "./contracts/tree", "./contracts/worktree")
+	g, err := guard.LoadEmbeddedContracts(contractFS, ".", "./contracts", "./contracts/common", "./contracts/agy", "./contracts/tree", "./contracts/worktree", "./contracts/implementation", "./contracts/ci")
 	if err != nil {
 		t.Fatalf("LoadEmbeddedContracts: %v", err)
 	}
-	for _, name := range []string{"integrity", "contracts", "common", "agy", "tree", "worktree"} {
+	for _, name := range []string{"integrity", "contracts", "common", "agy", "tree", "worktree", "implementation", "ci"} {
 		t.Run(name, func(t *testing.T) {
 			val, ok := g.Package(name)
 			if !ok {
@@ -609,6 +609,683 @@ result: admitSeed(seed, policy)
 		}`)
 		if err := spanDef.Unify(leaky).Validate(cue.Concrete(true)); err == nil {
 			t.Fatalf("expected redaction-leak worktree seed span to fail validation")
+		}
+	})
+}
+
+const (
+	synthDigest     = "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855"
+	synthBaseCommit = "1111111111111111111111111111111111111111"
+	synthHeadCommit = "2222222222222222222222222222222222222222"
+	synthAltCommit  = "3333333333333333333333333333333333333333"
+)
+
+func mustMarshalJSON(t *testing.T, v any) []byte {
+	t.Helper()
+	raw, err := json.Marshal(v)
+	if err != nil {
+		t.Fatalf("json.Marshal: %v", err)
+	}
+	return raw
+}
+
+func containsSubstring(items []string, needle string) bool {
+	for _, item := range items {
+		if strings.Contains(item, needle) {
+			return true
+		}
+	}
+	return false
+}
+
+func synthImplementationEnvelope() map[string]any {
+	result := map[string]any{
+		"conversation_id":  "conv-synth-001",
+		"status":           "success",
+		"response":         "verified parity",
+		"duration_seconds": 12.5,
+		"num_turns":        3,
+		"usage": map[string]any{
+			"input_tokens":      100,
+			"output_tokens":     50,
+			"thinking_tokens":   10,
+			"cache_read_tokens": 0,
+			"total_tokens":      160,
+		},
+	}
+	return map[string]any{
+		"issue": map[string]any{
+			"graphqlIssue": map[string]any{
+				"id":     "I_synth_001",
+				"number": 42,
+				"state":  "OPEN",
+				"title":  "Define domain contracts",
+				"subIssuesSummary": map[string]any{
+					"total":            1,
+					"completed":        0,
+					"percentCompleted": 0,
+				},
+				"issueDependenciesSummary": map[string]any{
+					"blockedBy":      0,
+					"blocking":       0,
+					"totalBlockedBy": 0,
+					"totalBlocking":  0,
+				},
+			},
+		},
+		"subIssues": []map[string]any{
+			{
+				"parentIssueNumber": 42,
+				"graphqlIssue": map[string]any{
+					"id":     "I_synth_002",
+					"number": 43,
+					"state":  "OPEN",
+					"title":  "Sub-issue task",
+				},
+			},
+		},
+		"discussions": []map[string]any{
+			{
+				"discussion": map[string]any{
+					"id":     "D_synth_001",
+					"number": 7,
+					"title":  "Design thread",
+					"closed": false,
+					"locked": false,
+				},
+			},
+		},
+		"seedBinding": map[string]any{
+			"execution": map[string]any{
+				"conversationId": "conv-synth-001",
+				"surface":        "desktop",
+				"promptDigest":   synthDigest,
+				"events": []map[string]any{
+					{"event": "init", "init": map[string]any{"phase": "start"}},
+					{"event": "result", "result": result},
+				},
+				"result": result,
+			},
+			"seed": map[string]any{
+				"seedId": "seed-feature-042",
+				"conversation": map[string]any{
+					"conversationId": "conv-synth-001",
+					"surface":        "desktop",
+					"promptDigest":   synthDigest,
+				},
+				"repository":   "https://github.com/example-org/example-repo.git",
+				"baseRef":      "refs/heads/main",
+				"baseCommit":   synthBaseCommit,
+				"targetRole":   "feature",
+				"targetBranch": "feat/domain-contracts",
+				"worktreePath": "/srv/worktrees/example-repo/feat-domain-contracts",
+				"locked":       false,
+				"storage":      "memory",
+				"treeSnapshot": map[string]any{
+					"repo":      "https://github.com/example-org/example-repo.git",
+					"ref":       "refs/heads/main",
+					"commitOID": synthBaseCommit,
+					"entries": []map[string]any{
+						{"path": "contracts/implementation/implementation.cue", "kind": "file", "mode": "0644"},
+					},
+				},
+			},
+			"headCommit": synthHeadCommit,
+		},
+		"pullRequest": map[string]any{
+			"repository": "example-org/example-repo",
+			"number":     101,
+			"headBranch": "feat/domain-contracts",
+			"baseBranch": "integration/main",
+			"headCommit": synthHeadCommit,
+			"baseCommit": synthBaseCommit,
+			"draft":      false,
+			"state":      "OPEN",
+			"graphqlPR": map[string]any{
+				"number":           101,
+				"title":            "feat: domain contracts",
+				"state":            "OPEN",
+				"headRefName":      "feat/domain-contracts",
+				"baseRefName":      "integration/main",
+				"headRefOid":       synthHeadCommit,
+				"baseRefOid":       synthBaseCommit,
+				"isDraft":          false,
+				"mergeable":        "MERGEABLE",
+				"mergeStateStatus": "CLEAN",
+			},
+			"cliView": map[string]any{
+				"number":      101,
+				"title":       "feat: domain contracts",
+				"state":       "OPEN",
+				"headRefName": "feat/domain-contracts",
+				"baseRefName": "integration/main",
+				"headRefOid":  synthHeadCommit,
+				"baseRefOid":  synthBaseCommit,
+				"isDraft":     false,
+			},
+			"createRequest": map[string]any{
+				"base":  "integration/main",
+				"head":  "feat/domain-contracts",
+				"title": "feat: domain contracts",
+				"draft": false,
+			},
+			"reviews": []map[string]any{
+				{
+					"review": map[string]any{
+						"id":     "PRR_synth_001",
+						"state":  "APPROVED",
+						"commit": map[string]any{"oid": synthHeadCommit},
+					},
+					"cliReview": map[string]any{
+						"id":     "PRR_synth_001",
+						"state":  "APPROVED",
+						"commit": map[string]any{"oid": synthHeadCommit},
+					},
+				},
+			},
+			"comments": []map[string]any{
+				{
+					"targetKind":   "pull_request",
+					"targetNumber": 101,
+					"graphqlComment": map[string]any{
+						"id":        "IC_synth_001",
+						"body":      "Ready for review",
+						"createdAt": "2026-01-01T00:00:00Z",
+					},
+					"restCreateComment": map[string]any{"body": "Ready for review"},
+				},
+			},
+			"closingIssueNumbers": []int{42},
+		},
+		"stage": "approved",
+		"telemetrySpan": map[string]any{
+			"spanName": "agy.contract.validate contracts/implementation",
+			"attributes": map[string]any{
+				"agy.surface":           "desktop",
+				"agy.contract.package":  "contracts/implementation",
+				"agy.contract.admitted": true,
+				"agy.conversation.id":   "conv-synth-001",
+			},
+		},
+	}
+}
+
+func synthRestRepo() map[string]any {
+	return map[string]any{
+		"archive_url":       "https://api.github.com/repos/example-org/example-repo/{archive_format}{/ref}",
+		"assignees_url":     "https://api.github.com/repos/example-org/example-repo/assignees{/user}",
+		"blobs_url":         "https://api.github.com/repos/example-org/example-repo/git/blobs{/sha}",
+		"branches_url":      "https://api.github.com/repos/example-org/example-repo/branches{/branch}",
+		"collaborators_url": "https://api.github.com/repos/example-org/example-repo/collaborators{/collaborator}",
+		"comments_url":      "https://api.github.com/repos/example-org/example-repo/comments{/number}",
+		"commits_url":       "https://api.github.com/repos/example-org/example-repo/commits{/sha}",
+		"compare_url":       "https://api.github.com/repos/example-org/example-repo/compare/{base}...{head}",
+		"contents_url":      "https://api.github.com/repos/example-org/example-repo/contents/{+path}",
+		"contributors_url":  "https://api.github.com/repos/example-org/example-repo/contributors",
+		"deployments_url":   "https://api.github.com/repos/example-org/example-repo/deployments",
+		"description":       nil,
+		"downloads_url":     "https://api.github.com/repos/example-org/example-repo/downloads",
+		"events_url":        "https://api.github.com/repos/example-org/example-repo/events",
+		"fork":              false,
+		"forks_url":         "https://api.github.com/repos/example-org/example-repo/forks",
+		"full_name":         "example-org/example-repo",
+		"git_commits_url":   "https://api.github.com/repos/example-org/example-repo/git/commits{/sha}",
+		"git_refs_url":      "https://api.github.com/repos/example-org/example-repo/git/refs{/sha}",
+		"git_tags_url":      "https://api.github.com/repos/example-org/example-repo/git/tags{/sha}",
+		"hooks_url":         "https://api.github.com/repos/example-org/example-repo/hooks",
+		"html_url":          "https://github.com/example-org/example-repo",
+		"id":                1,
+		"issue_comment_url": "https://api.github.com/repos/example-org/example-repo/issues/comments{/number}",
+		"issue_events_url":  "https://api.github.com/repos/example-org/example-repo/issues/events{/number}",
+		"issues_url":        "https://api.github.com/repos/example-org/example-repo/issues{/number}",
+		"keys_url":          "https://api.github.com/repos/example-org/example-repo/keys{/key_id}",
+		"labels_url":        "https://api.github.com/repos/example-org/example-repo/labels{/name}",
+		"languages_url":     "https://api.github.com/repos/example-org/example-repo/languages",
+		"merges_url":        "https://api.github.com/repos/example-org/example-repo/merges",
+		"milestones_url":    "https://api.github.com/repos/example-org/example-repo/milestones{/number}",
+		"name":              "example-repo",
+		"node_id":           "R_synth_001",
+		"notifications_url": "https://api.github.com/repos/example-org/example-repo/notifications{?since,all,participating}",
+		"owner": map[string]any{
+			"avatar_url":          "https://avatars.githubusercontent.com/u/1",
+			"events_url":          "https://api.github.com/orgs/example-org/events{/privacy}",
+			"followers_url":       "https://api.github.com/orgs/example-org/followers",
+			"following_url":       "https://api.github.com/orgs/example-org/following{/other_user}",
+			"gists_url":           "https://api.github.com/orgs/example-org/gists{/gist_id}",
+			"gravatar_id":         nil,
+			"html_url":            "https://github.com/example-org",
+			"id":                  1,
+			"login":               "example-org",
+			"node_id":             "O_synth_001",
+			"organizations_url":   "https://api.github.com/orgs/example-org/orgs",
+			"received_events_url": "https://api.github.com/orgs/example-org/received_events",
+			"repos_url":           "https://api.github.com/orgs/example-org/repos",
+			"site_admin":          false,
+			"starred_url":         "https://api.github.com/orgs/example-org/starred{/owner}{/repo}",
+			"subscriptions_url":   "https://api.github.com/orgs/example-org/subscriptions",
+			"type":                "Organization",
+			"url":                 "https://api.github.com/orgs/example-org",
+		},
+		"private":          true,
+		"pulls_url":        "https://api.github.com/repos/example-org/example-repo/pulls{/number}",
+		"releases_url":     "https://api.github.com/repos/example-org/example-repo/releases{/id}",
+		"stargazers_url":   "https://api.github.com/repos/example-org/example-repo/stargazers",
+		"statuses_url":     "https://api.github.com/repos/example-org/example-repo/statuses/{sha}",
+		"subscribers_url":  "https://api.github.com/repos/example-org/example-repo/subscribers",
+		"subscription_url": "https://api.github.com/repos/example-org/example-repo/subscription",
+		"tags_url":         "https://api.github.com/repos/example-org/example-repo/tags",
+		"teams_url":        "https://api.github.com/repos/example-org/example-repo/teams",
+		"trees_url":        "https://api.github.com/repos/example-org/example-repo/git/trees{/sha}",
+		"url":              "https://api.github.com/repos/example-org/example-repo",
+	}
+}
+
+func synthCIEvidence() map[string]any {
+	return map[string]any{
+		"targetCommit":    synthHeadCommit,
+		"baseCommit":      synthBaseCommit,
+		"expectedBaseRef": "integration/main",
+		"impl":            synthImplementationEnvelope(),
+		"graphqlCheckRuns": []map[string]any{
+			{
+				"headSha": synthHeadCommit,
+				"checkRun": map[string]any{
+					"name":       "cue-vet",
+					"status":     "COMPLETED",
+					"conclusion": "SUCCESS",
+					"isRequired": true,
+					"checkSuite": map[string]any{"commit": map[string]any{"oid": synthHeadCommit}},
+				},
+			},
+			{
+				"headSha": synthHeadCommit,
+				"checkRun": map[string]any{
+					"name":       "go-test",
+					"status":     "COMPLETED",
+					"conclusion": "SUCCESS",
+					"isRequired": true,
+					"checkSuite": map[string]any{"commit": map[string]any{"oid": synthHeadCommit}},
+				},
+			},
+		},
+		"graphqlStatusContexts": []map[string]any{
+			{
+				"headSha": synthHeadCommit,
+				"statusContext": map[string]any{
+					"context": "policy-gate",
+					"state":   "SUCCESS",
+					"commit":  map[string]any{"oid": synthHeadCommit},
+				},
+			},
+		},
+		"graphqlRollup": map[string]any{
+			"state":  "SUCCESS",
+			"commit": map[string]any{"oid": synthHeadCommit},
+		},
+		"cliChecks": map[string]any{
+			"headSha":  synthHeadCommit,
+			"exitCode": 0,
+			"checks": []map[string]any{
+				{"name": "cue-vet", "bucket": "pass", "state": "SUCCESS"},
+				{"name": "go-test", "bucket": "pass", "state": "SUCCESS"},
+				{"name": "policy-gate", "bucket": "pass", "state": "SUCCESS"},
+			},
+		},
+		"branchProtection": map[string]any{
+			"branch": "integration/main",
+			"graphqlRule": map[string]any{
+				"pattern":                        "integration/main",
+				"requiresStatusChecks":           true,
+				"requiresStrictStatusChecks":     true,
+				"requiresApprovingReviews":       true,
+				"requiredApprovingReviewCount":   1,
+				"requiredStatusCheckContexts":    []string{"cue-vet", "go-test"},
+				"dismissesStaleReviews":          true,
+				"requiresConversationResolution": true,
+				"requiresLinearHistory":          false,
+				"requiresCommitSignatures":       false,
+				"isAdminEnforced":                true,
+				"requireLastPushApproval":        true,
+			},
+		},
+		"telemetry": map[string]any{
+			"commitOID":          synthHeadCommit,
+			"conversationId":     "conv-synth-001",
+			"promptDigest":       synthDigest,
+			"surface":            "desktop",
+			"contractPackage":    "contracts/ci",
+			"runId":              "run-synth-001",
+			"fresh":              true,
+			"assignedChecksOnce": true,
+			"redactionClean":     true,
+			"contractSpan": map[string]any{
+				"spanName": "agy.contract.validate contracts/ci",
+				"attributes": map[string]any{
+					"agy.surface":           "desktop",
+					"agy.contract.package":  "contracts/ci",
+					"agy.contract.admitted": true,
+					"agy.conversation.id":   "conv-synth-001",
+				},
+			},
+		},
+		"requestedMergeMethod":    "merge",
+		"unresolvedReviewThreads": 0,
+		"behindBase":              false,
+	}
+}
+
+func TestImplementationParity(t *testing.T) {
+	g, err := guard.LoadSeedFlowContracts(contractFS)
+	if err != nil {
+		t.Fatalf("LoadSeedFlowContracts: %v", err)
+	}
+
+	t.Run("valid_binding", func(t *testing.T) {
+		v, err := g.ValidateImplementation(mustMarshalJSON(t, synthImplementationEnvelope()))
+		if err != nil {
+			t.Fatalf("ValidateImplementation unexpected error: %v", err)
+		}
+		if !v.OK || len(v.Violations) != 0 {
+			t.Fatalf("expected valid binding ok=true, got %+v", v)
+		}
+	})
+
+	t.Run("merged_true_without_merge_request", func(t *testing.T) {
+		env := synthImplementationEnvelope()
+		pr := env["pullRequest"].(map[string]any)
+		pr["state"] = "MERGED"
+		pr["graphqlPR"].(map[string]any)["state"] = "MERGED"
+		pr["cliView"].(map[string]any)["state"] = "MERGED"
+		pr["mergeResult"] = map[string]any{
+			"merged":  true,
+			"message": "Pull request successfully merged",
+			"sha":     synthHeadCommit,
+		}
+		env["stage"] = "merged"
+
+		v, err := g.ValidateImplementation(mustMarshalJSON(t, env))
+		if err != nil {
+			t.Fatalf("ValidateImplementation unexpected error: %v", err)
+		}
+		if v.OK || !containsSubstring(v.Violations, "merged=true requires matching mergeRequest") {
+			t.Fatalf("expected missing mergeRequest violation, got %+v", v)
+		}
+	})
+
+	t.Run("mismatched_sha", func(t *testing.T) {
+		env := synthImplementationEnvelope()
+		pr := env["pullRequest"].(map[string]any)
+		pr["headCommit"] = synthAltCommit
+		pr["graphqlPR"].(map[string]any)["headRefOid"] = synthAltCommit
+		pr["cliView"].(map[string]any)["headRefOid"] = synthAltCommit
+
+		v, err := g.ValidateImplementation(mustMarshalJSON(t, env))
+		if err != nil {
+			t.Fatalf("ValidateImplementation unexpected error: %v", err)
+		}
+		if v.OK || !containsSubstring(v.Violations, "pullRequest.headCommit does not match seedBinding.headCommit") {
+			t.Fatalf("expected SHA mismatch violation, got %+v", v)
+		}
+	})
+
+	t.Run("invalid_tree_path", func(t *testing.T) {
+		env := synthImplementationEnvelope()
+		seed := env["seedBinding"].(map[string]any)["seed"].(map[string]any)
+		seed["treeSnapshot"].(map[string]any)["entries"] = []map[string]any{
+			{"path": ".env", "kind": "file", "mode": "0644"},
+		}
+
+		v, err := g.ValidateImplementation(mustMarshalJSON(t, env))
+		if err != nil {
+			t.Fatalf("ValidateImplementation unexpected error: %v", err)
+		}
+		if v.OK || len(v.Violations) == 0 {
+			t.Fatalf("expected invalid tree path violation, got %+v", v)
+		}
+	})
+
+	t.Run("invalid_seed_commit_pin", func(t *testing.T) {
+		env := synthImplementationEnvelope()
+		seed := env["seedBinding"].(map[string]any)["seed"].(map[string]any)
+		seed["treeSnapshot"].(map[string]any)["commitOID"] = synthAltCommit
+
+		v, err := g.ValidateImplementation(mustMarshalJSON(t, env))
+		if err != nil {
+			t.Fatalf("ValidateImplementation unexpected error: %v", err)
+		}
+		if v.OK || !containsSubstring(v.Violations, "treeSnapshot.commitOID does not match pinned baseCommit") {
+			t.Fatalf("expected commit pin mismatch violation, got %+v", v)
+		}
+	})
+
+	t.Run("closedness_rejects_unknown_field", func(t *testing.T) {
+		env := synthImplementationEnvelope()
+		env["unexpectedField"] = true
+		if _, err := g.ValidateImplementation(mustMarshalJSON(t, env)); err == nil {
+			t.Fatalf("expected unknown field to fail closedness validation")
+		}
+	})
+
+	t.Run("span_redaction_leak_rejected", func(t *testing.T) {
+		env := synthImplementationEnvelope()
+		env["telemetrySpan"].(map[string]any)["attributes"].(map[string]any)["gen_ai.prompt"] = "raw prompt leak"
+		if _, err := g.ValidateImplementation(mustMarshalJSON(t, env)); err == nil {
+			t.Fatalf("expected unredacted span attribute to fail validation")
+		}
+	})
+}
+
+func TestCIParity(t *testing.T) {
+	g, err := guard.LoadSeedFlowContracts(contractFS)
+	if err != nil {
+		t.Fatalf("LoadSeedFlowContracts: %v", err)
+	}
+
+	t.Run("valid_merge_eligible_gate", func(t *testing.T) {
+		raw := mustMarshalJSON(t, synthCIEvidence())
+		v, err := g.EvaluateMergeReadiness(raw, nil)
+		if err != nil {
+			t.Fatalf("EvaluateMergeReadiness unexpected error: %v", err)
+		}
+		if !v.Eligible || v.Decision != "ALLOW_MERGE" || len(v.HoldReasons) != 0 || len(v.RejectReasons) != 0 {
+			t.Fatalf("expected ALLOW_MERGE, got %+v", v)
+		}
+		if err := g.CheckMergeEligibleGate(raw, nil); err != nil {
+			t.Fatalf("CheckMergeEligibleGate unexpected error: %v", err)
+		}
+	})
+
+	cliCases := []struct {
+		name      string
+		exitCode  int
+		checkName string
+		bucket    string
+		state     string
+		wantMsg   string
+	}{
+		{"cli_named_fail_rejects", 1, "cue-vet", "fail", "FAILURE", "gh pr checks item 'cue-vet' is non-passing"},
+		{"cli_named_cancel_rejects", 0, "extra", "cancel", "CANCELLED", "gh pr checks item 'extra' is non-passing"},
+		{"cli_named_skipping_rejects", 0, "extra", "skipping", "SKIPPED", "gh pr checks item 'extra' is non-passing"},
+		{"cli_unnamed_fail_rejects", 1, "", "fail", "FAILURE", "gh pr checks item '<unnamed>' is non-passing"},
+	}
+	for _, tc := range cliCases {
+		t.Run(tc.name, func(t *testing.T) {
+			ev := synthCIEvidence()
+			checks := []map[string]any{
+				{"name": "cue-vet", "bucket": "pass", "state": "SUCCESS"},
+				{"name": "go-test", "bucket": "pass", "state": "SUCCESS"},
+			}
+			item := map[string]any{"bucket": tc.bucket, "state": tc.state}
+			if tc.checkName != "" {
+				item["name"] = tc.checkName
+			}
+			if tc.checkName == "cue-vet" {
+				checks[0] = item
+			} else {
+				checks = append(checks, item)
+			}
+			ev["cliChecks"] = map[string]any{
+				"headSha":  synthHeadCommit,
+				"exitCode": tc.exitCode,
+				"checks":   checks,
+			}
+
+			raw := mustMarshalJSON(t, ev)
+			v, err := g.EvaluateMergeReadiness(raw, nil)
+			if err != nil {
+				t.Fatalf("EvaluateMergeReadiness unexpected error: %v", err)
+			}
+			if v.Eligible || v.Decision != "REJECT" || !containsSubstring(v.RejectReasons, tc.wantMsg) {
+				t.Fatalf("expected REJECT containing %q, got %+v", tc.wantMsg, v)
+			}
+			if err := g.CheckMergeEligibleGate(raw, nil); err == nil {
+				t.Fatalf("expected CheckMergeEligibleGate to reject %s", tc.name)
+			}
+		})
+	}
+
+	t.Run("rest_check_run_completed_null_conclusion_holds", func(t *testing.T) {
+		ev := synthCIEvidence()
+		ev["restCheckRuns"] = []map[string]any{
+			{
+				"app":          nil,
+				"check_suite":  nil,
+				"completed_at": "2026-01-01T00:00:00Z",
+				"conclusion":   nil,
+				"details_url":  nil,
+				"external_id":  nil,
+				"head_sha":     synthHeadCommit,
+				"html_url":     nil,
+				"id":           101,
+				"name":         "rest-null-check",
+				"node_id":      "CR_synth_101",
+				"output": map[string]any{
+					"annotations_count": 0,
+					"annotations_url":   "https://api.github.com/repos/example-org/example-repo/check-runs/101/annotations",
+					"summary":           nil,
+					"text":              nil,
+					"title":             nil,
+				},
+				"pull_requests": []any{},
+				"started_at":    "2026-01-01T00:00:00Z",
+				"status":        "completed",
+				"url":           "https://api.github.com/repos/example-org/example-repo/check-runs/101",
+			},
+		}
+
+		v, err := g.EvaluateMergeReadiness(mustMarshalJSON(t, ev), nil)
+		if err != nil {
+			t.Fatalf("EvaluateMergeReadiness unexpected error: %v", err)
+		}
+		if v.Eligible || v.Decision != "HOLD" || len(v.RejectReasons) != 0 ||
+			!containsSubstring(v.HoldReasons, "REST check-run 'rest-null-check' has missing or stale conclusion") {
+			t.Fatalf("expected HOLD on null conclusion check-run, got %+v", v)
+		}
+	})
+
+	t.Run("rest_check_suite_completed_null_conclusion_holds", func(t *testing.T) {
+		ev := synthCIEvidence()
+		ev["restCheckSuites"] = []map[string]any{
+			{
+				"after":          nil,
+				"app":            nil,
+				"before":         nil,
+				"check_runs_url": "https://api.github.com/repos/example-org/example-repo/check-suites/201/check-runs",
+				"conclusion":     nil,
+				"created_at":     "2026-01-01T00:00:00Z",
+				"head_branch":    "feat/domain-contracts",
+				"head_commit": map[string]any{
+					"author":    nil,
+					"committer": nil,
+					"id":        synthHeadCommit,
+					"message":   "feat: ci contracts",
+					"timestamp": "2026-01-01T00:00:00Z",
+					"tree_id":   synthBaseCommit,
+				},
+				"head_sha":                synthHeadCommit,
+				"id":                      201,
+				"latest_check_runs_count": 1,
+				"node_id":                 "CS_synth_201",
+				"pull_requests":           []any{},
+				"repository":              synthRestRepo(),
+				"status":                  "completed",
+				"updated_at":              "2026-01-01T00:00:00Z",
+				"url":                     "https://api.github.com/repos/example-org/example-repo/check-suites/201",
+			},
+		}
+
+		v, err := g.EvaluateMergeReadiness(mustMarshalJSON(t, ev), nil)
+		if err != nil {
+			t.Fatalf("EvaluateMergeReadiness unexpected error: %v", err)
+		}
+		if v.Eligible || v.Decision != "HOLD" || len(v.RejectReasons) != 0 ||
+			!containsSubstring(v.HoldReasons, "REST check-suite 201 has missing or stale conclusion") {
+			t.Fatalf("expected HOLD on null conclusion check-suite, got %+v", v)
+		}
+	})
+
+	t.Run("contract_package_mismatch_rejects", func(t *testing.T) {
+		ev := synthCIEvidence()
+		ev["telemetry"].(map[string]any)["contractPackage"] = "contracts/other"
+
+		v, err := g.EvaluateMergeReadiness(mustMarshalJSON(t, ev), nil)
+		if err != nil {
+			t.Fatalf("EvaluateMergeReadiness unexpected error: %v", err)
+		}
+		if v.Eligible || v.Decision != "REJECT" ||
+			!containsSubstring(v.RejectReasons, "telemetry.contractSpan attributes conflict with sign-off or admitted=false") {
+			t.Fatalf("expected REJECT on contractPackage mismatch, got %+v", v)
+		}
+	})
+
+	t.Run("unredacted_telemetry_rejects", func(t *testing.T) {
+		ev := synthCIEvidence()
+		ev["telemetry"].(map[string]any)["redactionClean"] = false
+
+		v, err := g.EvaluateMergeReadiness(mustMarshalJSON(t, ev), nil)
+		if err != nil {
+			t.Fatalf("EvaluateMergeReadiness unexpected error: %v", err)
+		}
+		if v.Eligible || v.Decision != "REJECT" ||
+			!containsSubstring(v.RejectReasons, "telemetry redaction check failed") {
+			t.Fatalf("expected REJECT on redactionClean=false, got %+v", v)
+		}
+	})
+
+	t.Run("unredacted_telemetry_span_attribute_rejected", func(t *testing.T) {
+		ev := synthCIEvidence()
+		ev["telemetry"].(map[string]any)["contractSpan"].(map[string]any)["attributes"].(map[string]any)["gen_ai.prompt"] = "secret prompt"
+		if _, err := g.EvaluateMergeReadiness(mustMarshalJSON(t, ev), nil); err == nil {
+			t.Fatalf("expected unredacted span attribute in telemetry.contractSpan to fail")
+		}
+	})
+
+	t.Run("missing_telemetry_holds", func(t *testing.T) {
+		ev := synthCIEvidence()
+		delete(ev, "telemetry")
+
+		raw := mustMarshalJSON(t, ev)
+		v, err := g.EvaluateMergeReadiness(raw, nil)
+		if err != nil {
+			t.Fatalf("EvaluateMergeReadiness unexpected error: %v", err)
+		}
+		if v.Eligible || v.Decision != "HOLD" || len(v.RejectReasons) != 0 ||
+			!containsSubstring(v.HoldReasons, "missing telemetry/redaction sign-off") {
+			t.Fatalf("expected HOLD on missing telemetry, got %+v", v)
+		}
+		if err := g.CheckMergeEligibleGate(raw, nil); err == nil {
+			t.Fatalf("expected CheckMergeEligibleGate to fail on HOLD")
+		}
+	})
+
+	t.Run("closedness_rejects_unknown_field", func(t *testing.T) {
+		ev := synthCIEvidence()
+		ev["unexpectedField"] = true
+		if _, err := g.EvaluateMergeReadiness(mustMarshalJSON(t, ev), nil); err == nil {
+			t.Fatalf("expected unknown field on CIEvidence to fail closedness validation")
+		}
+		if err := g.CheckMergeEligibleGate(mustMarshalJSON(t, ev), nil); err == nil {
+			t.Fatalf("expected unknown field on CheckMergeEligibleGate to fail closedness validation")
 		}
 	})
 }
