@@ -27,11 +27,12 @@ import (
 }
 
 #TreePolicy: #{
-	allowedRoots:         [...string] & [_, ...]
-	forbiddenPrefixes:    [...string]
-	forbiddenFileNames:   [...string]
-	requireCleanWorktree: *true | bool
-	requireTrackedOnly:   *true | bool
+	allowedRoots:          [...string] & [_, ...]
+	forbiddenPrefixes:     [...string]
+	forbiddenFileNames:    [...string]
+	forbiddenFilePrefixes: *[] | [...string]
+	requireCleanWorktree:  *true | bool
+	requireTrackedOnly:    *true | bool
 }
 
 #TreeSnapshot: #{
@@ -73,6 +74,15 @@ validateTree: #ValidateTreeFn & (func(snap: #TreeSnapshot, policy: #TreePolicy) 
 			"forbidden filename '\(_base)' at '\(e.path)'"
 		},
 	]
+	let _filePrefixViolations = [
+		for e in snap.entries
+		let _parts = strings.Split(e.path, "/")
+		let _base = _parts[len(_parts)-1]
+		for pref in policy.forbiddenFilePrefixes
+		if strings.HasPrefix(_base, pref) {
+			"forbidden filename prefix '\(pref)' matched '\(e.path)'"
+		},
+	]
 	let _untrackedViolations = [
 		if policy.requireCleanWorktree
 		for p in snap.untracked {
@@ -89,6 +99,7 @@ validateTree: #ValidateTreeFn & (func(snap: #TreeSnapshot, policy: #TreePolicy) 
 		_rootViolations,
 		_prefixViolations,
 		_fileViolations,
+		_filePrefixViolations,
 		_untrackedViolations,
 		_ignoredViolations,
 	])
@@ -109,37 +120,49 @@ defaultAgyTreePolicy: #TreePolicy & {
 		"tools.go",
 		"integrity.cue",
 		"justfile",
+		// Lowercase casing intentionally matches actual Linux/Git root filenames.
 		"agents.md",
 		"readme.md",
 		"control-theory-blueprint.md",
 		"contracts_parity_test.go",
 		".envrc",
+		".gitattributes",
 		".gitignore",
 	]
 	forbiddenPrefixes: [
 		".passage/",
 		".ssh/",
 		"secrets/",
-		".env",
+		".env/",
 		"semconv/dist/",
 	]
 	forbiddenFileNames: [
+		".env",
 		"id_rsa",
 		"id_ed25519",
 		".netrc",
+	]
+	forbiddenFilePrefixes: [
+		".env.",
 	]
 	requireCleanWorktree: true
 	requireTrackedOnly:   true
 }
 
 // Self-checks enforced during `cue vet -c ./...`
-_sampleCommit: "596d7b37ce9a49181bf9079a7913a83f6ead2798"
+// Fixture OID (not required to track live HEAD).
+_sampleCommit: "d47671b4325f7867d74ac5e9ef49ceb450f9cbf8"
 
 _validTreeCheck: validateTree({
 	repo:      "https://github.com/fatb4f/agy-admin-golang.git"
 	ref:       "refs/heads/main"
 	commitOID: _sampleCommit
 	entries: [
+		{path: ".envrc", kind: "file", mode: "0644"},
+		{path: ".gitattributes", kind: "file", mode: "0644"},
+		{path: "agents.md", kind: "file", mode: "0644"},
+		{path: "readme.md", kind: "file", mode: "0644"},
+		{path: "control-theory-blueprint.md", kind: "file", mode: "0644"},
 		{path: "contracts/tree/tree.cue", kind: "file", mode: "0644"},
 		{path: "go.mod", kind: "file", mode: "0644"},
 	]
@@ -162,6 +185,64 @@ _forbiddenPrefixCheck: validateTree({
 		{path: "semconv/dist/resolved.yaml", kind: "file"},
 	]
 }, defaultAgyTreePolicy) & {ok: false}
+
+_dotEnvExactRejected: validateTree({
+	repo:      "https://github.com/fatb4f/agy-admin-golang.git"
+	ref:       "refs/heads/main"
+	commitOID: _sampleCommit
+	entries: [
+		{path: ".env", kind: "file"},
+	]
+}, defaultAgyTreePolicy) & {ok: false}
+
+_dotEnvLocalRejected: validateTree({
+	repo:      "https://github.com/fatb4f/agy-admin-golang.git"
+	ref:       "refs/heads/main"
+	commitOID: _sampleCommit
+	entries: [
+		{path: ".env.local", kind: "file"},
+	]
+}, defaultAgyTreePolicy) & {ok: false}
+
+_nestedDotEnvRejected: validateTree({
+	repo:      "https://github.com/fatb4f/agy-admin-golang.git"
+	ref:       "refs/heads/main"
+	commitOID: _sampleCommit
+	entries: [
+		{path: "pkg/.env.prod", kind: "file"},
+	]
+}, defaultAgyTreePolicy) & {ok: false}
+
+_dotEnvDirRejected: validateTree({
+	repo:      "https://github.com/fatb4f/agy-admin-golang.git"
+	ref:       "refs/heads/main"
+	commitOID: _sampleCommit
+	entries: [
+		{path: ".env/secret", kind: "file"},
+	]
+}, defaultAgyTreePolicy) & {ok: false}
+
+_uppercaseAgentsRejected: validateTree({
+	repo:      "https://github.com/fatb4f/agy-admin-golang.git"
+	ref:       "refs/heads/main"
+	commitOID: _sampleCommit
+	entries: [
+		{path: "AGENTS.md", kind: "file"},
+	]
+}, defaultAgyTreePolicy) & {ok: false}
+
+_omittedFilePrefixesCheck: validateTree({
+	repo:      "https://github.com/fatb4f/agy-admin-golang.git"
+	ref:       "refs/heads/main"
+	commitOID: _sampleCommit
+	entries: [
+		{path: "go.mod", kind: "file"},
+	]
+}, {
+	allowedRoots:       ["go.mod"]
+	forbiddenPrefixes:  []
+	forbiddenFileNames: []
+}) & {ok: true, violations: []}
 
 _dirtyTreeCheck: validateTree({
 	repo:      "https://github.com/fatb4f/agy-admin-golang.git"
