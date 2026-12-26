@@ -291,11 +291,13 @@ registry: #StackRegistry & {
 
 					repo: "https://github.com/github/rest-api-description"
 
+					ref: "969698b2f8d0d511d3ed208a3868d0772d4f5df6"
+
 					format: "openapi_json"
 
-					url: "https://raw.githubusercontent.com/github/rest-api-description/main/descriptions/api.github.com/api.github.com.deref.json"
+					url: "https://raw.githubusercontent.com/github/rest-api-description/969698b2f8d0d511d3ed208a3868d0772d4f5df6/descriptions/api.github.com/api.github.com.json"
 
-					notes: "Filter via jq to pull-request, pulls-create, milestones-create, issues-create, check-run, branch-protection"
+					notes: "Pinned commit (non-deref preserves $ref; upstream deref moved to descriptions/api.github.com/dereferenced/); filtered with transitive $ref closure via scripts/sync_github_api.sh + cue import openapi into cue.mod/gen/github_api/rest/openapi_gen.cue"
 
 				},
 
@@ -307,7 +309,7 @@ registry: #StackRegistry & {
 
 					format: "graphql_introspection"
 
-					notes: "Fetched via `gh api graphql` introspection, converted with graphql-json-schema"
+					notes: "Fetched via `gh api graphql` introspection via scripts/sync_github_api.sh (inline introspection-to-CUE fallback when graphql-json-schema is absent) into cue.mod/gen/github_api/graphql/schema_gen.cue"
 
 				},
 
@@ -401,7 +403,7 @@ registry: #StackRegistry & {
 
 					format: "cli_json"
 
-					notes: "Schemas derived from `gh pr view --json` and `gh pr checks --json`"
+					notes: "Sanitized field schemas derived from `gh pr view --json` and `gh pr checks --json` via scripts/sync_github_api.sh into cue.mod/gen/github_api/gh_cli/captures_gen.cue (no raw payload values)"
 
 				},
 
@@ -993,3 +995,55 @@ allWeaverUpstreams: [
 	},
 
 ]
+
+// List of GitHub API ingestion sources for scripts/sync_github_api.sh
+
+_githubApiOutCue: {
+
+	github_rest_openapi: "cue.mod/gen/github_api/rest/openapi_gen.cue"
+
+	github_graphql_sdl: "cue.mod/gen/github_api/graphql/schema_gen.cue"
+
+	gh_cli_json_captures: "cue.mod/gen/github_api/gh_cli/captures_gen.cue"
+
+}
+
+allGitHubApiSources: [
+
+	for _, d in registry.domains
+
+	for u in d.upstreams
+
+	if u.id == "github_rest_openapi" || u.id == "github_graphql_sdl" || u.id == "gh_cli_json_captures" {
+
+		id: u.id
+
+		domain: d.id
+
+		format: u.format
+
+		outCue: _githubApiOutCue[u.id]
+
+		if u.repo != _|_ {
+
+			repo: u.repo
+
+		}
+
+		if u.ref != _|_ {
+
+			ref: u.ref
+
+		}
+
+		if u.url != _|_ {
+
+			url: u.url
+
+		}
+
+	},
+
+]
+
+_githubApiSourceCount: len(allGitHubApiSources) & 3
