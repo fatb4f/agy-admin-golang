@@ -6,7 +6,14 @@
 package contracts_test
 
 import (
+	"bytes"
 	"embed"
+	"encoding/json"
+	"io/fs"
+	"os"
+	"os/exec"
+	"path/filepath"
+	"strings"
 	"testing"
 
 	"cuelang.org/go/cue"
@@ -160,6 +167,243 @@ func TestWeaverBridgeContracts(t *testing.T) {
 		}
 		if !found {
 			t.Fatalf("expected defaultBridgeRequest.policy_dirs to include ./upstream/opentelemetry-weaver-packages/policies/check")
+		}
+	})
+
+	t.Run("policy_dirs_exist_with_rego_policies", func(t *testing.T) {
+		commonPkg, ok := g.Package("common")
+		if !ok {
+			t.Fatalf("missing package common")
+		}
+		reqVal := commonPkg.LookupPath(cue.ParsePath("defaultBridgeRequest"))
+		if err := reqVal.Validate(cue.Concrete(true)); err != nil {
+			t.Fatalf("defaultBridgeRequest invalid: %v", err)
+		}
+		policyDirs := reqVal.LookupPath(cue.ParsePath("policy_dirs"))
+		iter, err := policyDirs.List()
+		if err != nil {
+			t.Fatalf("policy_dirs list error: %v", err)
+		}
+		var dirCount, regoCount int
+		for iter.Next() {
+			dir, err := iter.Value().String()
+			if err != nil {
+				t.Fatalf("policy_dirs element not string: %v", err)
+			}
+			dirCount++
+			info, err := os.Stat(dir)
+			if err != nil {
+				t.Fatalf("policy_dir %q missing or unreadable: %v", dir, err)
+			}
+			if !info.IsDir() {
+				t.Fatalf("policy_dir %q is not a directory", dir)
+			}
+			if err := filepath.WalkDir(dir, func(path string, d fs.DirEntry, walkErr error) error {
+				if walkErr != nil {
+					return walkErr
+				}
+				if !d.IsDir() && strings.HasSuffix(d.Name(), ".rego") {
+					regoCount++
+				}
+				return nil
+			}); err != nil {
+				t.Fatalf("walk policy_dir %q: %v", dir, err)
+			}
+		}
+		if dirCount == 0 {
+			t.Fatalf("expected at least one policy_dir in defaultBridgeRequest")
+		}
+		if regoCount < 13 {
+			t.Fatalf("expected at least 13 .rego files across policy_dirs, found %d", regoCount)
+		}
+	})
+}
+
+func TestLiveRepoTreeSnapshotParity(t *testing.T) {
+	type treeEntryJSON struct {
+		Path string `json:"path"`
+		Kind string `json:"kind"`
+	}
+	type treeSnapshotJSON struct {
+		Repo         string          `json:"repo"`
+		Ref          string          `json:"ref"`
+		CommitOID    string          `json:"commitOID"`
+		Entries      []treeEntryJSON `json:"entries"`
+		Untracked    []string        `json:"untracked"`
+		IgnoredDirty []string        `json:"ignoredDirty"`
+	}
+
+	g, err := guard.LoadEmbeddedContracts(contractFS, "./contracts/tree")
+	if err != nil {
+		t.Fatalf("LoadEmbeddedContracts: %v", err)
+	}
+	treePkg, ok := g.Package("tree")
+	if !ok {
+		t.Fatalf("missing package tree")
+	}
+	ctx := g.Context()
+
+	defaultPolicy := treePkg.LookupPath(cue.ParsePath("defaultAgyTreePolicy"))
+	if err := defaultPolicy.Err(); err != nil {
+		t.Fatalf("lookup defaultAgyTreePolicy: %v", err)
+	}
+	harness := ctx.CompileString(`@experiment(functions)
+snap: _
+policy: _
+result: validateTree(snap, policy)
+`, cue.Scope(treePkg))
+	if err := harness.Err(); err != nil {
+		t.Fatalf("compile validateTree harness: %v", err)
+	}
+
+	evalSnap := func(t *testing.T, snap treeSnapshotJSON) (bool, []string) {
+		t.Helper()
+		raw, err := json.Marshal(snap)
+		if err != nil {
+			t.Fatalf("marshal snapshot: %v", err)
+		}
+		snapVal := ctx.CompileBytes(raw)
+		if err := snapVal.Err(); err != nil {
+			t.Fatalf("compile snapshot json: %v", err)
+		}
+		res := harness.
+			FillPath(cue.ParsePath("snap"), snapVal).
+			FillPath(cue.ParsePath("policy"), defaultPolicy).
+			LookupPath(cue.ParsePath("result"))
+		if err := res.Err(); err != nil {
+			t.Fatalf("validateTree error: %v", err)
+		}
+		verdictOK, err := res.LookupPath(cue.ParsePath("ok")).Bool()
+		if err != nil {
+			t.Fatalf("read ok bool: %v", err)
+		}
+		iter, err := res.LookupPath(cue.ParsePath("violations")).List()
+		if err != nil {
+			t.Fatalf("read violations list: %v", err)
+		}
+		var violations []string
+		for iter.Next() {
+			s, err := iter.Value().String()
+			if err != nil {
+				t.Fatalf("violation element not string: %v", err)
+			}
+			violations = append(violations, s)
+		}
+		return verdictOK, violations
+	}
+
+	lsOut, err := exec.Command("git", "ls-files", "-z").Output()
+	if err != nil {
+		t.Fatalf("git ls-files -z: %v", err)
+	}
+	headOut, err := exec.Command("git", "rev-parse", "HEAD").Output()
+	if err != nil {
+		t.Fatalf("git rev-parse HEAD: %v", err)
+	}
+	commitOID := strings.TrimSpace(string(headOut))
+
+	var entries []treeEntryJSON
+	for _, rawPath := range bytes.Split(lsOut, []byte{0}) {
+		if len(rawPath) == 0 {
+			continue
+		}
+		entries = append(entries, treeEntryJSON{
+			Path: string(rawPath),
+			Kind: "file",
+		})
+	}
+	if len(entries) == 0 {
+		t.Fatalf("expected non-empty git ls-files output")
+	}
+
+	baseSnap := treeSnapshotJSON{
+		Repo:         "https://github.com/fatb4f/agy-admin-golang.git",
+		Ref:          "refs/heads/main",
+		CommitOID:    commitOID,
+		Entries:      entries,
+		Untracked:    []string{},
+		IgnoredDirty: []string{},
+	}
+
+	verdictOK, violations := evalSnap(t, baseSnap)
+	if !verdictOK || len(violations) != 0 {
+		t.Fatalf("live repo snapshot rejected: ok=%v violations=%v", verdictOK, violations)
+	}
+
+	withExtra := func(extra ...treeEntryJSON) treeSnapshotJSON {
+		cp := baseSnap
+		cp.Entries = append(append([]treeEntryJSON(nil), baseSnap.Entries...), extra...)
+		return cp
+	}
+
+	t.Run("allows_envrc_and_lowercase_docs", func(t *testing.T) {
+		snap := treeSnapshotJSON{
+			Repo:      baseSnap.Repo,
+			Ref:       baseSnap.Ref,
+			CommitOID: baseSnap.CommitOID,
+			Entries: []treeEntryJSON{
+				{Path: ".envrc", Kind: "file"},
+				{Path: ".gitattributes", Kind: "file"},
+				{Path: "agents.md", Kind: "file"},
+				{Path: "readme.md", Kind: "file"},
+				{Path: "control-theory-blueprint.md", Kind: "file"},
+				{Path: "tools.go", Kind: "file"},
+				{Path: "semconv/model/agy.yaml", Kind: "file"},
+			},
+			Untracked:    []string{},
+			IgnoredDirty: []string{},
+		}
+		ok, viols := evalSnap(t, snap)
+		if !ok || len(viols) != 0 {
+			t.Fatalf("expected allowed root docs and .envrc to pass, got ok=%v violations=%v", ok, viols)
+		}
+	})
+
+	t.Run("rejects_dotenv_exact", func(t *testing.T) {
+		ok, viols := evalSnap(t, withExtra(treeEntryJSON{Path: ".env", Kind: "file"}))
+		if ok || len(viols) == 0 {
+			t.Fatalf("expected .env to be rejected, got ok=%v violations=%v", ok, viols)
+		}
+	})
+
+	t.Run("rejects_dotenv_suffix", func(t *testing.T) {
+		for _, p := range []string{".env.local", "pkg/.env.prod"} {
+			ok, viols := evalSnap(t, withExtra(treeEntryJSON{Path: p, Kind: "file"}))
+			if ok || len(viols) == 0 {
+				t.Fatalf("expected %q to be rejected, got ok=%v violations=%v", p, ok, viols)
+			}
+		}
+	})
+
+	t.Run("rejects_dotenv_dir", func(t *testing.T) {
+		ok, viols := evalSnap(t, withExtra(treeEntryJSON{Path: ".env/creds", Kind: "file"}))
+		if ok || len(viols) == 0 {
+			t.Fatalf("expected .env/creds to be rejected, got ok=%v violations=%v", ok, viols)
+		}
+	})
+
+	t.Run("rejects_uppercase_agents_md", func(t *testing.T) {
+		ok, viols := evalSnap(t, withExtra(treeEntryJSON{Path: "AGENTS.md", Kind: "file"}))
+		if ok || len(viols) == 0 {
+			t.Fatalf("expected AGENTS.md to be rejected, got ok=%v violations=%v", ok, viols)
+		}
+	})
+
+	t.Run("rejects_untracked_file", func(t *testing.T) {
+		cp := baseSnap
+		cp.Untracked = []string{"scratch.txt"}
+		ok, viols := evalSnap(t, cp)
+		if ok || len(viols) == 0 {
+			t.Fatalf("expected untracked file to be rejected, got ok=%v violations=%v", ok, viols)
+		}
+	})
+
+	t.Run("rejects_ignored_dirty_file", func(t *testing.T) {
+		cp := baseSnap
+		cp.IgnoredDirty = []string{"semconv/dist/resolved.yaml"}
+		ok, viols := evalSnap(t, cp)
+		if ok || len(viols) == 0 {
+			t.Fatalf("expected ignored dirty file to be rejected, got ok=%v violations=%v", ok, viols)
 		}
 	})
 }
