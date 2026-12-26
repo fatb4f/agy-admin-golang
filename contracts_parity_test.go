@@ -13,15 +13,15 @@ import (
 	"github.com/agy-admin/agy-admin-go/pkg/guard"
 )
 
-//go:embed cue.mod/module.cue cue.mod/gen/otel_semconv/*.cue integrity.cue semconv/model/manifest.yaml semconv/templates/registry/cue/weaver.yaml contracts/*.cue contracts/common/*.cue contracts/agy/*.cue
+//go:embed cue.mod integrity.cue semconv/model/manifest.yaml semconv/templates/registry/cue/weaver.yaml contracts/*.cue contracts/common/*.cue contracts/agy/*.cue contracts/tree/*.cue contracts/worktree/*.cue
 var contractFS embed.FS
 
 func TestLoadConfigFSParity(t *testing.T) {
-	g, err := guard.LoadEmbeddedContracts(contractFS, ".", "./contracts", "./contracts/common", "./contracts/agy")
+	g, err := guard.LoadEmbeddedContracts(contractFS, ".", "./contracts", "./contracts/common", "./contracts/agy", "./contracts/tree", "./contracts/worktree")
 	if err != nil {
 		t.Fatalf("LoadEmbeddedContracts: %v", err)
 	}
-	for _, name := range []string{"integrity", "contracts", "common", "agy"} {
+	for _, name := range []string{"integrity", "contracts", "common", "agy", "tree", "worktree"} {
 		t.Run(name, func(t *testing.T) {
 			val, ok := g.Package(name)
 			if !ok {
@@ -131,6 +131,240 @@ func TestWeaverBridgeContracts(t *testing.T) {
 		}
 		if err := g.ValidateWeaverResponse(resp); err != nil {
 			t.Fatalf("expected valid response to pass, got: %v", err)
+		}
+	})
+
+	t.Run("default_bridge_request_wires_policy_dirs", func(t *testing.T) {
+		commonPkg, ok := g.Package("common")
+		if !ok {
+			t.Fatalf("missing package common")
+		}
+		reqVal := commonPkg.LookupPath(cue.ParsePath("defaultBridgeRequest"))
+		if err := reqVal.Validate(cue.Concrete(true)); err != nil {
+			t.Fatalf("defaultBridgeRequest invalid: %v", err)
+		}
+		policyDirs := reqVal.LookupPath(cue.ParsePath("policy_dirs"))
+		iter, err := policyDirs.List()
+		if err != nil {
+			t.Fatalf("policy_dirs list error: %v", err)
+		}
+		var found bool
+		for iter.Next() {
+			s, err := iter.Value().String()
+			if err != nil {
+				t.Fatalf("policy_dirs element not string: %v", err)
+			}
+			if s == "./upstream/opentelemetry-weaver-packages/policies/check" {
+				found = true
+			}
+		}
+		if !found {
+			t.Fatalf("expected defaultBridgeRequest.policy_dirs to include ./upstream/opentelemetry-weaver-packages/policies/check")
+		}
+	})
+}
+
+func TestTreeAndWorktreeSeedParity(t *testing.T) {
+	g, err := guard.LoadEmbeddedContracts(contractFS, "./contracts/tree", "./contracts/worktree")
+	if err != nil {
+		t.Fatalf("LoadEmbeddedContracts: %v", err)
+	}
+	treePkg, ok := g.Package("tree")
+	if !ok {
+		t.Fatalf("missing package tree")
+	}
+	wtPkg, ok := g.Package("worktree")
+	if !ok {
+		t.Fatalf("missing package worktree")
+	}
+	ctx := g.Context()
+
+	defaultPolicy := treePkg.LookupPath(cue.ParsePath("defaultAgyTreePolicy"))
+	if err := defaultPolicy.Err(); err != nil {
+		t.Fatalf("lookup defaultAgyTreePolicy: %v", err)
+	}
+	harness := ctx.CompileString(`@experiment(functions)
+seed: _
+policy: _
+result: admitSeed(seed, policy)
+`, cue.Scope(wtPkg))
+	if err := harness.Err(); err != nil {
+		t.Fatalf("compile admitSeed harness: %v", err)
+	}
+
+	const sampleCommit = "596d7b37ce9a49181bf9079a7913a83f6ead2798"
+	const sampleDigest = "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855"
+
+	checkAdmit := func(t *testing.T, seedSrc string, wantAdmitted bool) {
+		t.Helper()
+		seedVal := ctx.CompileString(seedSrc)
+		if err := seedVal.Err(); err != nil {
+			t.Fatalf("compile seed fixture: %v", err)
+		}
+		res := harness.
+			FillPath(cue.ParsePath("seed"), seedVal).
+			FillPath(cue.ParsePath("policy"), defaultPolicy).
+			LookupPath(cue.ParsePath("result"))
+		if err := res.Err(); err != nil {
+			t.Fatalf("admitSeed error: %v", err)
+		}
+		got, err := res.LookupPath(cue.ParsePath("admitted")).Bool()
+		if err != nil {
+			t.Fatalf("read admitted bool: %v", err)
+		}
+		if got != wantAdmitted {
+			t.Fatalf("admitted=%v, want %v (result: %v)", got, wantAdmitted, res)
+		}
+	}
+
+	t.Run("valid_locked_integration_seed", func(t *testing.T) {
+		checkAdmit(t, `{
+			seedId: "seed-int-main"
+			conversation: {conversationId: "c1", surface: "desktop", promptDigest: "`+sampleDigest+`"}
+			repository: "https://github.com/fatb4f/agy-admin-golang.git"
+			baseRef: "refs/heads/main"
+			baseCommit: "`+sampleCommit+`"
+			targetRole: "integration"
+			targetBranch: "integration/main"
+			worktreePath: "/srv/worktrees/integration-main"
+			locked: true
+			storage: "filesystem"
+			treeSnapshot: {
+				repo: "https://github.com/fatb4f/agy-admin-golang.git"
+				ref: "refs/heads/main"
+				commitOID: "`+sampleCommit+`"
+				entries: [{path: "contracts/worktree/worktree.cue", kind: "file"}]
+			}
+		}`, true)
+	})
+
+	t.Run("unlocked_integration_rejected", func(t *testing.T) {
+		checkAdmit(t, `{
+			seedId: "seed-int-unlocked"
+			conversation: {conversationId: "c2", surface: "cli", promptDigest: "`+sampleDigest+`"}
+			repository: "https://github.com/fatb4f/agy-admin-golang.git"
+			baseRef: "refs/heads/main"
+			baseCommit: "`+sampleCommit+`"
+			targetRole: "integration"
+			targetBranch: "integration/main"
+			worktreePath: "/srv/worktrees/integration-main"
+			locked: false
+			storage: "filesystem"
+			treeSnapshot: {
+				repo: "https://github.com/fatb4f/agy-admin-golang.git"
+				ref: "refs/heads/main"
+				commitOID: "`+sampleCommit+`"
+				entries: [{path: "go.mod", kind: "file"}]
+			}
+		}`, false)
+	})
+
+	t.Run("commit_pin_mismatch_rejected", func(t *testing.T) {
+		checkAdmit(t, `{
+			seedId: "seed-pin-bad"
+			conversation: {conversationId: "c3", surface: "cli", promptDigest: "`+sampleDigest+`"}
+			repository: "https://github.com/fatb4f/agy-admin-golang.git"
+			baseRef: "refs/heads/main"
+			baseCommit: "1111111111111111111111111111111111111111"
+			targetRole: "feature"
+			targetBranch: "feat/seed-pipeline-contracts"
+			worktreePath: "/srv/worktrees/feat-seed"
+			locked: false
+			storage: "memory"
+			treeSnapshot: {
+				repo: "https://github.com/fatb4f/agy-admin-golang.git"
+				ref: "refs/heads/main"
+				commitOID: "`+sampleCommit+`"
+				entries: [{path: "go.mod", kind: "file"}]
+			}
+		}`, false)
+	})
+
+	t.Run("disallowed_root_rejected", func(t *testing.T) {
+		checkAdmit(t, `{
+			seedId: "seed-bad-root"
+			conversation: {conversationId: "c4", surface: "desktop", promptDigest: "`+sampleDigest+`"}
+			repository: "https://github.com/fatb4f/agy-admin-golang.git"
+			baseRef: "refs/heads/main"
+			baseCommit: "`+sampleCommit+`"
+			targetRole: "feature"
+			targetBranch: "feat/seed-pipeline-contracts"
+			worktreePath: "/srv/worktrees/feat-seed"
+			locked: false
+			storage: "filesystem"
+			treeSnapshot: {
+				repo: "https://github.com/fatb4f/agy-admin-golang.git"
+				ref: "refs/heads/main"
+				commitOID: "`+sampleCommit+`"
+				entries: [{path: "tmp/leak.txt", kind: "file"}]
+			}
+		}`, false)
+	})
+
+	t.Run("promotion_gate_enforces_integration_main_head", func(t *testing.T) {
+		gateDef := wtPkg.LookupPath(cue.ParsePath("#IntegrationPromotionGate"))
+		valid := ctx.CompileString(`{
+			sourceBranch: "feat/seed-pipeline-contracts"
+			integrationBranch: "integration/main"
+			integrationWorktreeLocked: true
+			targetBaseBranch: "main"
+			prHeadBranch: "integration/main"
+			prDraft: true
+			mergeStrategy: "no-ff"
+			checksPassed: true
+		}`)
+		if err := gateDef.Unify(valid).Validate(cue.Concrete(true)); err != nil {
+			t.Fatalf("expected valid promotion gate to pass, got: %v", err)
+		}
+		badHead := ctx.CompileString(`{
+			sourceBranch: "feat/seed-pipeline-contracts"
+			integrationBranch: "integration/main"
+			integrationWorktreeLocked: true
+			targetBaseBranch: "main"
+			prHeadBranch: "feat/seed-pipeline-contracts"
+			prDraft: true
+			mergeStrategy: "no-ff"
+			checksPassed: true
+		}`)
+		if err := gateDef.Unify(badHead).Validate(cue.Concrete(true)); err == nil {
+			t.Fatalf("expected feature branch as prHeadBranch to fail validation")
+		}
+	})
+
+	t.Run("worktree_seed_span_enforces_redaction", func(t *testing.T) {
+		spanDef := wtPkg.LookupPath(cue.ParsePath("#WorktreeSeedSpan"))
+		valid := ctx.CompileString(`{
+			spanName: "agy.worktree.seed seed-int-main"
+			attributes: {
+				"agy.surface": "desktop"
+				"agy.conversation.id": "c1"
+				"agy.conversation.prompt_digest": "` + sampleDigest + `"
+				"agy.worktree.seed_id": "seed-int-main"
+				"agy.worktree.role": "integration"
+				"agy.worktree.branch": "integration/main"
+				"agy.worktree.base_commit": "` + sampleCommit + `"
+				"agy.worktree.locked": true
+			}
+		}`)
+		if err := spanDef.Unify(valid).Validate(cue.Concrete(true)); err != nil {
+			t.Fatalf("expected valid worktree seed span to pass, got: %v", err)
+		}
+		leaky := ctx.CompileString(`{
+			spanName: "agy.worktree.seed seed-int-main"
+			attributes: {
+				"agy.surface": "desktop"
+				"agy.conversation.id": "c1"
+				"agy.conversation.prompt_digest": "` + sampleDigest + `"
+				"agy.worktree.seed_id": "seed-int-main"
+				"agy.worktree.role": "integration"
+				"agy.worktree.branch": "integration/main"
+				"agy.worktree.base_commit": "` + sampleCommit + `"
+				"agy.worktree.locked": true
+				"gen_ai.prompt": "secret raw prompt"
+			}
+		}`)
+		if err := spanDef.Unify(leaky).Validate(cue.Concrete(true)); err == nil {
+			t.Fatalf("expected redaction-leak worktree seed span to fail validation")
 		}
 	})
 }

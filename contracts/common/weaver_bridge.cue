@@ -40,6 +40,7 @@ package common
 defaultBridgeRequest: #WeaverBridgeRequest & {
 	registry_dir:          "./semconv/model"
 	package_out_dir:       "./semconv/dist"
+	policy_dirs:           ["./upstream/opentelemetry-weaver-packages/policies/check"]
 	resolved_registry_uri: "resolved.yaml"
 	include_unreferenced:  true
 	generate_from_package: false
