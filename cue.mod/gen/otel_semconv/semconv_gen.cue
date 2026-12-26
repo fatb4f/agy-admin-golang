@@ -19,6 +19,30 @@ package otel_semconv
 
 	"a2a.tenant": "a2a.tenant"
 
+	"agy.contract.admitted": "agy.contract.admitted"
+
+	"agy.contract.package": "agy.contract.package"
+
+	"agy.conversation.id": "agy.conversation.id"
+
+	"agy.conversation.prompt_digest": "agy.conversation.prompt_digest"
+
+	"agy.project.id": "agy.project.id"
+
+	"agy.surface": "agy.surface"
+
+	"agy.worktree.base_commit": "agy.worktree.base_commit"
+
+	"agy.worktree.branch": "agy.worktree.branch"
+
+	"agy.worktree.locked": "agy.worktree.locked"
+
+	"agy.worktree.role": "agy.worktree.role"
+
+	"agy.worktree.seed_id": "agy.worktree.seed_id"
+
+	"agy.worktree.storage": "agy.worktree.storage"
+
 	"android.app.state": "android.app.state"
 
 	"android.os.api_level": "android.os.api_level"
@@ -2174,6 +2198,30 @@ package otel_semconv
 	"a2a.task.state"?: "TASK_STATE_SUBMITTED" | "TASK_STATE_WORKING" | "TASK_STATE_INPUT_REQUIRED" | "TASK_STATE_COMPLETED" | "TASK_STATE_CANCELED" | "TASK_STATE_FAILED" | "TASK_STATE_REJECTED" | "TASK_STATE_AUTH_REQUIRED" | "TASK_STATE_UNSPECIFIED"
 
 	"a2a.tenant"?: string
+
+	"agy.contract.admitted"?: bool
+
+	"agy.contract.package"?: string
+
+	"agy.conversation.id"?: string
+
+	"agy.conversation.prompt_digest"?: string
+
+	"agy.project.id"?: string
+
+	"agy.surface"?: "cli" | "desktop"
+
+	"agy.worktree.base_commit"?: string
+
+	"agy.worktree.branch"?: string
+
+	"agy.worktree.locked"?: bool
+
+	"agy.worktree.role"?: "integration" | "feature" | "test" | "seed"
+
+	"agy.worktree.seed_id"?: string
+
+	"agy.worktree.storage"?: "filesystem" | "memory"
 
 	"android.app.state"?: "created" | "background" | "foreground"
 
@@ -4332,6 +4380,42 @@ package otel_semconv
 		attributes: #AttributeValue & {
 
 			"a2a.method.name": "SendMessage" | "SendStreamingMessage" | "GetTask" | "CancelTask" | "SubscribeToTask" | "ListTasks" | "CreateTaskPushNotificationConfig" | "GetTaskPushNotificationConfig" | "ListTaskPushNotificationConfigs" | "DeleteTaskPushNotificationConfig" | "GetExtendedAgentCard"
+
+		}
+	}
+
+	"agy.contract.validate": {
+		spanName: string
+		attributes: #AttributeValue & {
+
+			"agy.contract.admitted": bool
+
+			"agy.contract.package": string
+
+			"agy.surface": "cli" | "desktop"
+
+		}
+	}
+
+	"agy.worktree.seed": {
+		spanName: string
+		attributes: #AttributeValue & {
+
+			"agy.conversation.id": string
+
+			"agy.conversation.prompt_digest": string
+
+			"agy.surface": "cli" | "desktop"
+
+			"agy.worktree.base_commit": string
+
+			"agy.worktree.branch": string
+
+			"agy.worktree.locked": bool
+
+			"agy.worktree.role": "integration" | "feature" | "test" | "seed"
+
+			"agy.worktree.seed_id": string
 
 		}
 	}

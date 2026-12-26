@@ -1,0 +1,156 @@
+# semconv/model/agy.yaml
+# Custom agy.* semantic conventions (Weaver V2 definition/2 format).
+file_format: definition/2
+
+attributes:
+  - key: agy.surface
+    type:
+      members:
+        - id: cli
+          value: cli
+          brief: Antigravity CLI headless/interactive surface.
+          stability: development
+        - id: desktop
+          value: desktop
+          brief: Antigravity App (Desktop / 2.0) surface.
+          stability: development
+    brief: Antigravity execution surface emitting telemetry.
+    stability: development
+    examples: ["cli", "desktop"]
+
+  - key: agy.project.id
+    type: string
+    brief: Antigravity project identifier associated with the operation.
+    stability: development
+    examples: ["agy-admin-golang"]
+
+  - key: agy.conversation.id
+    type: string
+    brief: Antigravity conversation identifier triggering the seed or validation.
+    stability: development
+    examples: ["conv-01jf8x"]
+
+  - key: agy.conversation.prompt_digest
+    type: string
+    brief: Lowercase hex SHA-256 digest of the initiating prompt (never raw prompt text).
+    stability: development
+    examples: ["e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855"]
+
+  - key: agy.worktree.seed_id
+    type: string
+    brief: Unique identifier for a synthetic HEAD:main worktree seed request.
+    stability: development
+    examples: ["seed-main-001"]
+
+  - key: agy.worktree.role
+    type:
+      members:
+        - id: integration
+          value: integration
+          brief: Permanent integration/main worktree locked to HEAD@main workflow.
+          stability: development
+        - id: feature
+          value: feature
+          brief: Isolated feature branch worktree.
+          stability: development
+        - id: test
+          value: test
+          brief: Isolated verification/test worktree.
+          stability: development
+        - id: seed
+          value: seed
+          brief: Synthetic HEAD:main seed worktree.
+          stability: development
+    brief: Role assigned to the target Git worktree.
+    stability: development
+    examples: ["integration", "feature"]
+
+  - key: agy.worktree.branch
+    type: string
+    brief: Target Git branch checked out in the worktree.
+    stability: development
+    examples: ["integration/main", "feat/seed-pipeline-contracts"]
+
+  - key: agy.worktree.base_commit
+    type: string
+    brief: Pinned 40-character hexadecimal Git base commit OID.
+    stability: development
+    examples: ["596d7b37ce9a49181bf9079a7913a83f6ead2798"]
+
+  - key: agy.worktree.locked
+    type: boolean
+    brief: Whether the target Git worktree is locked against pruning.
+    stability: development
+    examples: [true]
+
+  - key: agy.worktree.storage
+    type:
+      members:
+        - id: filesystem
+          value: filesystem
+          brief: Worktree backed by the local filesystem.
+          stability: development
+        - id: memory
+          value: memory
+          brief: Synthetic repository backed by go-git in-memory storage.
+          stability: development
+    brief: Backing storage engine for the Git repository or seed.
+    stability: development
+    examples: ["filesystem", "memory"]
+
+  - key: agy.contract.package
+    type: string
+    brief: CUE contract package evaluated by the validation gate.
+    stability: development
+    examples: ["contracts/worktree", "contracts/tree"]
+
+  - key: agy.contract.admitted
+    type: boolean
+    brief: Whether the CUE contract gate admitted the operation.
+    stability: development
+    examples: [true]
+
+spans:
+  - type: agy.worktree.seed
+    name:
+      note: Span name describing the synthetic HEAD:main worktree seed operation.
+    kind: internal
+    stability: development
+    brief: Creates or validates a synthetic HEAD:main Git worktree seed from a conversation.
+    attributes:
+      - ref: agy.surface
+        requirement_level: required
+      - ref: agy.conversation.id
+        requirement_level: required
+      - ref: agy.conversation.prompt_digest
+        requirement_level: required
+      - ref: agy.worktree.seed_id
+        requirement_level: required
+      - ref: agy.worktree.role
+        requirement_level: required
+      - ref: agy.worktree.branch
+        requirement_level: required
+      - ref: agy.worktree.base_commit
+        requirement_level: required
+      - ref: agy.worktree.locked
+        requirement_level: required
+      - ref: agy.worktree.storage
+        requirement_level: recommended
+      - ref: agy.project.id
+        requirement_level: recommended
+
+  - type: agy.contract.validate
+    name:
+      note: Span name describing the CUE contract package validation gate.
+    kind: internal
+    stability: development
+    brief: Validates a CUE contract package against embedded runtime schemas.
+    attributes:
+      - ref: agy.surface
+        requirement_level: required
+      - ref: agy.contract.package
+        requirement_level: required
+      - ref: agy.contract.admitted
+        requirement_level: required
+      - ref: agy.conversation.id
+        requirement_level: recommended
