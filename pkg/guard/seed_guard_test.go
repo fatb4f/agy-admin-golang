@@ -1,0 +1,399 @@
+package guard_test
+
+import (
+	"encoding/json"
+	"os"
+	"path/filepath"
+	"testing"
+
+	"github.com/agy-admin/agy-admin-go/pkg/guard"
+)
+
+const (
+	testDigest     = "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855"
+	testBaseCommit = "1111111111111111111111111111111111111111"
+	testHeadCommit = "2222222222222222222222222222222222222222"
+)
+
+func loadRepoGuard(t *testing.T) *guard.Guard {
+	t.Helper()
+	repoRoot := filepath.Join("..", "..")
+	g, err := guard.LoadSeedFlowContracts(os.DirFS(repoRoot))
+	if err != nil {
+		t.Fatalf("LoadSeedFlowContracts: %v", err)
+	}
+	return g
+}
+
+func mustJSON(t *testing.T, v any) []byte {
+	t.Helper()
+	raw, err := json.Marshal(v)
+	if err != nil {
+		t.Fatalf("json.Marshal: %v", err)
+	}
+	return raw
+}
+
+func sampleSeed(role, branch string, locked bool) map[string]any {
+	return map[string]any{
+		"seedId": "seed-unit-001",
+		"conversation": map[string]any{
+			"conversationId": "conv-unit-001",
+			"surface":        "cli",
+			"promptDigest":   testDigest,
+		},
+		"repository":   "https://github.com/example-org/example-repo.git",
+		"baseRef":      "refs/heads/main",
+		"baseCommit":   testBaseCommit,
+		"targetRole":   role,
+		"targetBranch": branch,
+		"worktreePath": "/srv/worktrees/example-repo/unit",
+		"locked":       locked,
+		"storage":      "memory",
+		"treeSnapshot": map[string]any{
+			"repo":      "https://github.com/example-org/example-repo.git",
+			"ref":       "refs/heads/main",
+			"commitOID": testBaseCommit,
+			"entries": []map[string]any{
+				{"path": "contracts/ci/ci.cue", "kind": "file", "mode": "0644"},
+			},
+		},
+	}
+}
+
+func sampleEnvelope() map[string]any {
+	result := map[string]any{
+		"conversation_id":  "conv-unit-001",
+		"status":           "success",
+		"response":         "ok",
+		"duration_seconds": 1.5,
+		"num_turns":        1,
+		"usage": map[string]any{
+			"input_tokens":      10,
+			"output_tokens":     5,
+			"thinking_tokens":   0,
+			"cache_read_tokens": 0,
+			"total_tokens":      15,
+		},
+	}
+	return map[string]any{
+		"issue": map[string]any{
+			"graphqlIssue": map[string]any{
+				"id":     "I_unit_001",
+				"number": 7,
+				"state":  "OPEN",
+				"title":  "Unit test issue",
+			},
+		},
+		"seedBinding": map[string]any{
+			"execution": map[string]any{
+				"conversationId": "conv-unit-001",
+				"surface":        "cli",
+				"promptDigest":   testDigest,
+				"events": []map[string]any{
+					{"event": "result", "result": result},
+				},
+				"result": result,
+			},
+			"seed":       sampleSeed("feature", "feat/unit-guard", false),
+			"headCommit": testHeadCommit,
+		},
+		"pullRequest": map[string]any{
+			"repository": "example-org/example-repo",
+			"number":     70,
+			"headBranch": "feat/unit-guard",
+			"baseBranch": "integration/main",
+			"headCommit": testHeadCommit,
+			"baseCommit": testBaseCommit,
+			"draft":      false,
+			"state":      "OPEN",
+			"graphqlPR": map[string]any{
+				"number":           70,
+				"title":            "feat: unit guard",
+				"state":            "OPEN",
+				"headRefName":      "feat/unit-guard",
+				"baseRefName":      "integration/main",
+				"headRefOid":       testHeadCommit,
+				"baseRefOid":       testBaseCommit,
+				"isDraft":          false,
+				"mergeable":        "MERGEABLE",
+				"mergeStateStatus": "CLEAN",
+			},
+			"cliView": map[string]any{
+				"number":      70,
+				"title":       "feat: unit guard",
+				"state":       "OPEN",
+				"headRefName": "feat/unit-guard",
+				"baseRefName": "integration/main",
+				"headRefOid":  testHeadCommit,
+				"baseRefOid":  testBaseCommit,
+				"isDraft":     false,
+			},
+			"reviews": []map[string]any{
+				{
+					"review": map[string]any{
+						"id":     "PRR_unit_001",
+						"state":  "APPROVED",
+						"commit": map[string]any{"oid": testHeadCommit},
+					},
+				},
+			},
+			"closingIssueNumbers": []int{7},
+		},
+		"stage": "approved",
+		"telemetrySpan": map[string]any{
+			"spanName": "agy.contract.validate contracts/implementation",
+			"attributes": map[string]any{
+				"agy.surface":           "cli",
+				"agy.contract.package":  "contracts/implementation",
+				"agy.contract.admitted": true,
+				"agy.conversation.id":   "conv-unit-001",
+			},
+		},
+	}
+}
+
+func sampleEvidence() map[string]any {
+	return map[string]any{
+		"targetCommit":    testHeadCommit,
+		"baseCommit":      testBaseCommit,
+		"expectedBaseRef": "integration/main",
+		"impl":            sampleEnvelope(),
+		"graphqlCheckRuns": []map[string]any{
+			{
+				"headSha": testHeadCommit,
+				"checkRun": map[string]any{
+					"name":       "cue-vet",
+					"status":     "COMPLETED",
+					"conclusion": "SUCCESS",
+					"isRequired": true,
+					"checkSuite": map[string]any{"commit": map[string]any{"oid": testHeadCommit}},
+				},
+			},
+			{
+				"headSha": testHeadCommit,
+				"checkRun": map[string]any{
+					"name":       "go-test",
+					"status":     "COMPLETED",
+					"conclusion": "SUCCESS",
+					"isRequired": true,
+					"checkSuite": map[string]any{"commit": map[string]any{"oid": testHeadCommit}},
+				},
+			},
+		},
+		"cliChecks": map[string]any{
+			"headSha":  testHeadCommit,
+			"exitCode": 0,
+			"checks": []map[string]any{
+				{"name": "cue-vet", "bucket": "pass", "state": "SUCCESS"},
+				{"name": "go-test", "bucket": "pass", "state": "SUCCESS"},
+			},
+		},
+		"branchProtection": map[string]any{
+			"branch": "integration/main",
+			"graphqlRule": map[string]any{
+				"pattern":                        "integration/main",
+				"requiresStatusChecks":           true,
+				"requiresStrictStatusChecks":     true,
+				"requiresApprovingReviews":       true,
+				"requiredApprovingReviewCount":   1,
+				"requiredStatusCheckContexts":    []string{"cue-vet", "go-test"},
+				"dismissesStaleReviews":          true,
+				"requiresConversationResolution": true,
+				"requiresLinearHistory":          false,
+				"requiresCommitSignatures":       false,
+				"isAdminEnforced":                true,
+				"requireLastPushApproval":        true,
+			},
+		},
+		"telemetry": map[string]any{
+			"commitOID":          testHeadCommit,
+			"conversationId":     "conv-unit-001",
+			"promptDigest":       testDigest,
+			"surface":            "cli",
+			"contractPackage":    "contracts/ci",
+			"runId":              "run-unit-001",
+			"fresh":              true,
+			"assignedChecksOnce": true,
+			"redactionClean":     true,
+			"contractSpan": map[string]any{
+				"spanName": "agy.contract.validate contracts/ci",
+				"attributes": map[string]any{
+					"agy.surface":           "cli",
+					"agy.contract.package":  "contracts/ci",
+					"agy.contract.admitted": true,
+					"agy.conversation.id":   "conv-unit-001",
+				},
+			},
+		},
+		"requestedMergeMethod": "merge",
+	}
+}
+
+func TestGuardNilAndMissingPackagesFailClosed(t *testing.T) {
+	cases := []struct {
+		name string
+		g    *guard.Guard
+	}{
+		{"nil_guard", nil},
+		{"empty_guard", &guard.Guard{}},
+	}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			if err := tc.g.ValidateSpanExport(map[string]any{"gen_ai.tool.name": "git_status"}, true); err == nil {
+				t.Fatalf("ValidateSpanExport expected error, got nil")
+			}
+			if _, err := tc.g.AdmitWorktreeSeed([]byte(`{}`), nil); err == nil {
+				t.Fatalf("AdmitWorktreeSeed expected error, got nil")
+			}
+			if _, err := tc.g.ValidateImplementation([]byte(`{}`)); err == nil {
+				t.Fatalf("ValidateImplementation expected error, got nil")
+			}
+			if _, err := tc.g.EvaluateMergeReadiness([]byte(`{}`), nil); err == nil {
+				t.Fatalf("EvaluateMergeReadiness expected error, got nil")
+			}
+			if err := tc.g.CheckMergeEligibleGate([]byte(`{}`), nil); err == nil {
+				t.Fatalf("CheckMergeEligibleGate expected error, got nil")
+			}
+		})
+	}
+}
+
+func TestGuardValidateSpanExport(t *testing.T) {
+	g := loadRepoGuard(t)
+
+	t.Run("clean_attrs_pass", func(t *testing.T) {
+		attrs := map[string]any{
+			"gen_ai.operation.name": "execute_tool",
+			"gen_ai.tool.name":      "git_status",
+		}
+		if err := g.ValidateSpanExport(attrs, true); err != nil {
+			t.Fatalf("expected clean attrs to pass, got: %v", err)
+		}
+	})
+
+	for _, key := range []string{"gen_ai.prompt", "gen_ai.completion", "gen_ai.tool.call.arguments"} {
+		t.Run("redacted_key_fails_"+key, func(t *testing.T) {
+			attrs := map[string]any{
+				"gen_ai.operation.name": "execute_tool",
+				key:                     "sensitive",
+			}
+			if err := g.ValidateSpanExport(attrs, true); err == nil {
+				t.Fatalf("expected redacted key %q to fail when redactionEnabled=true", key)
+			}
+		})
+	}
+
+	t.Run("redaction_disabled_allows_key", func(t *testing.T) {
+		attrs := map[string]any{
+			"gen_ai.operation.name": "execute_tool",
+			"gen_ai.prompt":         "debug",
+		}
+		if err := g.ValidateSpanExport(attrs, false); err != nil {
+			t.Fatalf("expected redactionEnabled=false to allow key, got: %v", err)
+		}
+	})
+
+	t.Run("nil_attrs_fails_closed", func(t *testing.T) {
+		if err := g.ValidateSpanExport(nil, true); err == nil {
+			t.Fatalf("expected nil attrs to fail closed")
+		}
+	})
+
+	t.Run("wrong_attribute_type_fails_closed", func(t *testing.T) {
+		attrs := map[string]any{
+			"agy.contract.admitted": "not-a-bool",
+		}
+		if err := g.ValidateSpanExport(attrs, true); err == nil {
+			t.Fatalf("expected wrong attribute type to fail closed")
+		}
+	})
+}
+
+func TestGuardStrictJSONAndClosednessFailClosed(t *testing.T) {
+	g := loadRepoGuard(t)
+	badInputs := [][]byte{
+		nil,
+		[]byte("   "),
+		[]byte(`{bad json`),
+		[]byte(`[]`),
+		[]byte(`null`),
+		[]byte(`{a: _}`),
+	}
+	for _, raw := range badInputs {
+		if _, err := g.AdmitWorktreeSeed(raw, nil); err == nil {
+			t.Fatalf("AdmitWorktreeSeed accepted invalid input %q", string(raw))
+		}
+		if _, err := g.ValidateImplementation(raw); err == nil {
+			t.Fatalf("ValidateImplementation accepted invalid input %q", string(raw))
+		}
+		if _, err := g.EvaluateMergeReadiness(raw, nil); err == nil {
+			t.Fatalf("EvaluateMergeReadiness accepted invalid input %q", string(raw))
+		}
+		if err := g.CheckMergeEligibleGate(raw, nil); err == nil {
+			t.Fatalf("CheckMergeEligibleGate accepted invalid input %q", string(raw))
+		}
+	}
+
+	validSeed := mustJSON(t, sampleSeed("integration", "integration/main", true))
+	if _, err := g.AdmitWorktreeSeed(validSeed, []byte(`{bad`)); err == nil {
+		t.Fatalf("expected malformed policyJSON to fail closed")
+	}
+	if _, err := g.AdmitWorktreeSeed(validSeed, []byte(`{"unknownPolicy": true}`)); err == nil {
+		t.Fatalf("expected unknown tree policy field to fail closed")
+	}
+
+	validEv := mustJSON(t, sampleEvidence())
+	if _, err := g.EvaluateMergeReadiness(validEv, []byte(`{bad`)); err == nil {
+		t.Fatalf("expected malformed check gate policyJSON to fail closed")
+	}
+	if _, err := g.EvaluateMergeReadiness(validEv, []byte(`{"unknownPolicy": true}`)); err == nil {
+		t.Fatalf("expected unknown check gate policy field to fail closed")
+	}
+}
+
+func TestGuardLoadSeedFlowContractsFromFS(t *testing.T) {
+	g := loadRepoGuard(t)
+
+	verdict, err := g.AdmitWorktreeSeed(mustJSON(t, sampleSeed("integration", "integration/main", true)), nil)
+	if err != nil {
+		t.Fatalf("AdmitWorktreeSeed valid: %v", err)
+	}
+	if !verdict.Admitted || len(verdict.Violations) != 0 {
+		t.Fatalf("expected admitted=true, got %+v", verdict)
+	}
+
+	unlocked, err := g.AdmitWorktreeSeed(mustJSON(t, sampleSeed("integration", "integration/main", false)), nil)
+	if err != nil {
+		t.Fatalf("AdmitWorktreeSeed unlocked: %v", err)
+	}
+	if unlocked.Admitted || len(unlocked.Violations) == 0 {
+		t.Fatalf("expected unlocked integration seed rejected, got %+v", unlocked)
+	}
+
+	implVerdict, err := g.ValidateImplementation(mustJSON(t, sampleEnvelope()))
+	if err != nil {
+		t.Fatalf("ValidateImplementation valid: %v", err)
+	}
+	if !implVerdict.OK || len(implVerdict.Violations) != 0 {
+		t.Fatalf("expected ok=true, got %+v", implVerdict)
+	}
+
+	ciVerdict, err := g.EvaluateMergeReadiness(mustJSON(t, sampleEvidence()), nil)
+	if err != nil {
+		t.Fatalf("EvaluateMergeReadiness valid: %v", err)
+	}
+	if !ciVerdict.Eligible || ciVerdict.Decision != "ALLOW_MERGE" {
+		t.Fatalf("expected ALLOW_MERGE, got %+v", ciVerdict)
+	}
+
+	if err := g.CheckMergeEligibleGate(mustJSON(t, sampleEvidence()), nil); err != nil {
+		t.Fatalf("CheckMergeEligibleGate valid: %v", err)
+	}
+
+	missingTelemetry := sampleEvidence()
+	delete(missingTelemetry, "telemetry")
+	if err := g.CheckMergeEligibleGate(mustJSON(t, missingTelemetry), nil); err == nil {
+		t.Fatalf("expected CheckMergeEligibleGate to fail when telemetry is missing")
+	}
+}
