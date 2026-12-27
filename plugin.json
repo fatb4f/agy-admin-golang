@@ -1,0 +1,28 @@
+{
+    "$schema": "https://antigravity.google/schemas/v1/plugin.json",
+    "name": "agy-admin",
+    "displayName": "AGY Admin",
+    "description": "Contract-first CUE v0.18.1 governance, swarm and command guardrails, worktree/CI gates, and per-workspace policy overlays.",
+    "version": "0.1.0",
+    "logo": "assets/logo.svg",
+    "suggestedPrompts": [
+        "Inspect the active agy-admin guard policy for this workspace",
+        "Create a workspace .agents/agy-admin.cue policy overlay for this project",
+        "Validate a worktree seed or CI merge readiness payload against agy-admin contracts"
+    ],
+    "author": {
+        "name": "fatb4f",
+        "url": "https://github.com/fatb4f"
+    },
+    "homepage": "https://github.com/fatb4f/agy-admin-golang",
+    "repository": "https://github.com/fatb4f/agy-admin-golang",
+    "license": "Apache-2.0",
+    "keywords": [
+        "governance",
+        "cue",
+        "swarm",
+        "guardrails",
+        "opentelemetry",
+        "weaver"
+    ]
+}

@@ -109,14 +109,22 @@ validateTree: #ValidateTreeFn & (func(snap: #TreeSnapshot, policy: #TreePolicy) 
 
 defaultAgyTreePolicy: #TreePolicy & {
 	allowedRoots: [
+		"agents",
+		"assets",
+		"cmd",
 		"contracts",
 		"cue.mod",
 		"pkg",
+		"rules",
 		"scripts",
 		"semconv",
+		"skills",
 		"upstream",
+		"embed.go",
 		"go.mod",
 		"go.sum",
+		"hooks.json",
+		"plugin.json",
 		"tools.go",
 		"integrity.cue",
 		"justfile",
@@ -134,6 +142,7 @@ defaultAgyTreePolicy: #TreePolicy & {
 		".ssh/",
 		"secrets/",
 		".env/",
+		"bin/",
 		"semconv/dist/",
 	]
 	forbiddenFileNames: [

@@ -1,0 +1,54 @@
+{
+    "agy-admin-model-and-step-gate": {
+        "PreInvocation": [
+            {
+                "type": "command",
+                "command": "./scripts/agy-admin-hook.sh pre-invocation",
+                "timeout": 15
+            }
+        ]
+    },
+    "agy-admin-tool-gate": {
+        "PreToolUse": [
+            {
+                "matcher": "invoke_subagent|define_subagent|swarm",
+                "hooks": [
+                    {
+                        "type": "command",
+                        "command": "./scripts/agy-admin-hook.sh pre-subagent",
+                        "timeout": 15
+                    }
+                ]
+            },
+            {
+                "matcher": "read_file",
+                "hooks": [
+                    {
+                        "type": "command",
+                        "command": "./scripts/agy-admin-hook.sh pre-read",
+                        "timeout": 15
+                    }
+                ]
+            },
+            {
+                "matcher": "run_command",
+                "hooks": [
+                    {
+                        "type": "command",
+                        "command": "./scripts/agy-admin-hook.sh pre-command",
+                        "timeout": 15
+                    }
+                ]
+            }
+        ]
+    },
+    "agy-admin-ledger-stop": {
+        "Stop": [
+            {
+                "type": "command",
+                "command": "./scripts/agy-admin-hook.sh stop",
+                "timeout": 15
+            }
+        ]
+    }
+}

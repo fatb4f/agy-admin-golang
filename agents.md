@@ -15,9 +15,10 @@ Instructions for `agy` (and any automated coding/review agent) auditing or modif
 2. `scripts/weaver_resolve_and_check.rs` — RFC 3502 `cargo +nightly -Zscript` (`---` frontmatter) bridge wrapping `weaver registry check --v2 | package --v2 | generate --v2`.
 3. `semconv/model/manifest.yaml` — Weaver V2 definition manifest (`file_format: definition_manifest/2.0`) defining `agy.*` conventions (isolated under `model/` from `templates/`).
 4. `semconv/templates/registry/cue/{weaver.yaml,semconv.cue.j2}` — MiniJinja projection into `cue.mod/gen/otel_semconv/semconv_gen.cue`.
-5. `contracts/agy/{telemetry_contracts,manual_schemas,runtime_policy}.cue` — CUE v0.18.1 policy, manual config schemas, and function-contract layer.
-6. `integrity.cue` — Module-root `@extern(embed)` cross-artifact referential integrity check (`registry.cue` ↔ `semconv/model/manifest.yaml` ↔ `weaver.yaml`).
-7. `pkg/guard/{loader,weaver_eval}.go` & `justfile` — Native `load.Config.FS` Go loader, bridge validator, and task runner (`just check`, `just vet`, `just show-sync`, `just test`, `just weaver-gen`, `just weaver-diff`).
+5. `contracts/agy/{telemetry_contracts,manual_schemas,runtime_policy,swarm_guard,plugin_manifest}.cue` — CUE v0.18.1 policy, manual config & hook I/O schemas, per-workspace swarm/command guard contracts, and Antigravity plugin manifest/hooks definitions.
+6. `integrity.cue` — Module-root `@extern(embed)` cross-artifact referential integrity check (`registry.cue` ↔ `semconv/model/manifest.yaml` ↔ `weaver.yaml`, plus `plugin.json` ↔ `upstream.#agy_cli_plugin_schema` ↔ `agy.pluginManifest` and `hooks.json` ↔ `agy.pluginHooks`).
+7. `embed.go`, `pkg/guard/`, `pkg/hookguard/`, `cmd/agy-admin/`, `scripts/agy-admin-hook.sh` & `justfile` — Embedded `ContractFS`, native `load.Config.FS` Go loader, fail-closed hook engine with per-workspace CUE/JSON overlays, CLI binary, and task runner (`just check`, `just vet`, `just test`, `just plugin-validate`, `just plugin-gen`, `just build`, `just install-plugin`, `just show-sync`, `just weaver-gen`, `just weaver-diff`).
+8. `plugin.json`, `hooks.json`, `agents/agy-admin.md`, `rules/AGENTS.md`, `skills/{agy-admin-policy,agy-admin-gates}/`, `assets/logo.svg` — Native Antigravity Agent Plugin bundle validated strictly by `agy plugin validate --strict .`.
 
 ## Deep-Analysis Checklist for `agy`
 
@@ -58,11 +59,12 @@ Audit and report concrete findings (pass/fail + exact line/command evidence) on 
   * Validate proposal syntax (`#[...]`, `func(...) -> ...`, `try { ... }`, `||` short-circuiting, strict embedding `#A...`) directly with `cue vet -c` rather than assuming draft proposal examples compile verbatim.
 * Verify `cue.mod/gen/otel_semconv/semconv_gen.cue` imports cleanly into `contracts/agy/telemetry_contracts.cue` without circular imports or unintended closed-struct conflicts.
 
-### 5. `cargo +nightly -Zscript` Bridge & Go Runtime Parity
+### 5. `cargo +nightly -Zscript` Bridge, Go Runtime Parity & Plugin Gate (G6)
 
 * Check that `scripts/weaver_resolve_and_check.rs` struct fields (`WeaverBridgeRequest`, `WeaverBridgeResponse`) match the exact CUE definitions in `contracts/common`.
 * Confirm exit codes, JSON diagnostics (`--diagnostic-format json`), and failure short-circuiting (`check` → `package` → `generate`).
-* Verify that `go test ./...` (`just test`) for `cue_go_api` (`cuelang.org/go v0.18.1`, `pkg/guard/loader.go`) loads the exact same `cue.mod/gen/otel_semconv/semconv_gen.cue`, `integrity.cue`, and `contracts/...` files directly via native `load.Config.FS` (`FS` and `Overlay` are mutually exclusive), producing identical pass/fail results to `cue vet -c ./...` (`just vet`).
+* Verify that `go test ./...` (`just test`) for `cue_go_api` (`cuelang.org/go v0.18.1`, `pkg/guard/loader.go`, `pkg/hookguard`, `cmd/agy-admin`) loads the exact same `cue.mod/gen/otel_semconv/semconv_gen.cue`, `integrity.cue`, `plugin.json`, `hooks.json`, and `contracts/...` files directly via native `load.Config.FS` (`FS` and `Overlay` are mutually exclusive), producing identical pass/fail results to `cue vet -c ./...` (`just vet`).
+* Verify `just plugin-validate` (`agy plugin validate --strict .`) exits `0` with zero errors and zero warnings, and that `plugin.json` and `hooks.json` stay in sync with `contracts/agy/plugin_manifest.cue` (`just plugin-gen`).
 
 ## Expected Output Format for `agy`
 

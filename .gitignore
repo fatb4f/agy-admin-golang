@@ -1,3 +1,6 @@
 # Packaged Weaver cache artifacts (regenerate via scripts/weaver_resolve_and_check.rs)
 # Keep cue.mod/gen/otel_semconv/semconv_gen.cue tracked for //go:embed and CI reproducibility.
 semconv/dist/
+
+# Locally built plugin CLI binaries (rebuild via `just build`)
+bin/
