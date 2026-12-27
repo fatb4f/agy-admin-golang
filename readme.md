@@ -75,17 +75,20 @@ Stage 2: semconv/templates/registry/cue/
    └─ weaver.yaml + semconv.cue.j2 (MiniJinja over materialized schema)
           │
           ▼  weaver registry generate
-          ├─▶ cue.mod/gen/otel_semconv/semconv_gen.cue
+          ├─▶ cue.mod/gen/otel_semconv/semconv_gen.cue (#AttributeKey, #AttributeValue, #SpanSpec, #WorkflowStage, #WorkflowStageSpan)
           ├─▶ Go instrumentation constants (optional target)
           └─▶ Markdown docs via templates/docs/markdown (optional target)
 Stage 3: contracts/  (CUE v0.18.1 + @experiment flags)
    ├─ Parallel inputs: cue get go (allGoSubPackages) & cue import jsonschema (allJsonSchemas)
    ├─ Weaver inputs:   allWeaverUpstreams -> cue.mod/gen/otel_semconv/
-   └─ Lattice unification + function contracts (contracts/agy/telemetry_contracts.cue)
+   └─ Lattice unification + function contracts:
+      ├─ contracts/agy/ (telemetry_contracts, manual_schemas, runtime_policy, swarm_guard, plugin_manifest)
+      └─ contracts/basic_workflow/main.cue composing 6 schema-delimited fragments:
+         conversation | planning | git_worktree | pull_request | ci_checks | telemetry
           │
           ▼  cue fmt && cue vet -c ./contracts/...
 Stage 4: Go Runtime Evaluation (cue_go_api / pkg/guard)
-   └─ embed.FS -> load.Config.FS -> cuelang.org/go (v0.18.1) Validate
+   └─ embed.FS -> load.Config.FS -> cuelang.org/go (v0.18.1) Validate (`agy-admin guard <seed|topology|workflow|merge|span>`)
 ```
 
 ## Key Files
@@ -96,19 +99,20 @@ Stage 4: Go Runtime Evaluation (cue_go_api / pkg/guard)
 | `agents/agy-admin.md` | Bundled `mainAgent: true` / `subagent: true` governance agent (`agy --agent agy-admin`). |
 | `rules/AGENTS.md` | Always-on plugin governance rules (CUE v0.18.1 authority, per-workspace policy overlays, swarm discipline, redaction). |
 | `skills/{agy-admin-policy,agy-admin-gates}/` | Progressive-disclosure skills for managing per-workspace guard overlays and running embedded CUE contract gates. |
-| `cmd/agy-admin/` & `scripts/agy-admin-hook.sh` | Go CLI (`hook`, `policy`, `guard`, `version`) with embedded CUE contracts (`embed.go`) and fail-closed hook launcher (`PLUGIN_DATA` cached build). |
+| `cmd/agy-admin/` & `scripts/agy-admin-hook.sh` | Go CLI (`hook`, `policy`, `guard <seed\|topology\|workflow\|merge\|span>`, `version`) with embedded CUE contracts (`embed.go`) and fail-closed hook launcher (`PLUGIN_DATA` cached build). |
 | `pkg/hookguard/` | Go runtime hook engine (`PreInvocation`, `PreToolUse`, `Stop`), shell-segment `gdrive mutate` + regex command guard, POSIX-flocked ledger, and cached CUE/JSON per-workspace policy resolver. |
 | `contracts/agy/{swarm_guard,plugin_manifest}.cue` | Authoritative `#SwarmGuardPolicy`, `#WorkspacePolicyOverlay`, `mergeGuardPolicy`, `pluginManifest`, and `pluginHooks` contracts. |
+| `contracts/basic_workflow/{main.cue,{conversation,planning,git_worktree,pull_request,ci_checks,telemetry}/fragment.cue}` | Unified basic workflow contract package composing 6 schema-delimited fragments (`conversation`, `planning`, `git_worktree`, `pull_request`, `ci_checks`, `telemetry`) and exporting `#BasicWorkflowEnvelope`, `#MergeEvidence`, `admitSeed`, `validateWorktreeTopology`, `validateBasicWorkflow`, and `evaluateMergeReadiness`. |
 | `contracts/registry.cue` | Unified v0.0.5 registry covering all 10 domains (`git`, `github`, `gh`, `cue`, `cue_go_api`, `otel`, `weaver`, `genai`, `agy_cli`, `agy_desktop`), `cueExperiments`, and derived views (`allGoSubPackages`, `allJsonSchemas`, `allWeaverUpstreams`). |
 | `scripts/weaver_resolve_and_check.rs` | RFC 3502 `cargo +nightly -Zscript` (`---` frontmatter) bridge matching `#WeaverBridgeRequest` / `#WeaverBridgeResponse`; executes `weaver registry check --v2`, `package --v2`, and `generate --v2`. |
 | `semconv/model/manifest.yaml` | Local `agy.*` Weaver V2 registry definition manifest (`file_format: definition_manifest/2.0`) declaring `semantic-conventions-genai` as its single direct dependency. Isolated under `model/` so `weaver` does not parse `semconv/templates/**/*.yaml` as semconv YAML. |
-| `semconv/templates/registry/cue/` | Weaver Forge config (`weaver.yaml`) and MiniJinja template (`semconv.cue.j2`) emitting `semconv_gen.cue`. |
+| `semconv/templates/registry/cue/` | Weaver Forge config (`weaver.yaml`) and MiniJinja template (`semconv.cue.j2`) emitting `semconv_gen.cue` (including `#WorkflowStage` and `#WorkflowStageSpan`). |
 | `contracts/agy/telemetry_contracts.cue` | CUE v0.18.1 policy and function-contract layer unifying Weaver-generated semconv types with `agy` runtime rules. |
 | `contracts/agy/manual_schemas.cue` | Closed `#{...}` CUE definitions for Antigravity config, native hook I/O protojson contracts, and CLI JSON payloads (`sidecar.json`, `config.json`, `hooks.json`, `mcp_config.json`, headless JSON/NDJSON). |
 | `contracts/agy/runtime_policy.cue` | `@experiment(functions, openlists, try, shortcircuit)` dual MCP path check, Desktop-only sidecar admission gate, and OTel resource bindings. |
 | `contracts/common/weaver_bridge.cue` | `#WeaverBridgeRequest` / `#WeaverBridgeResponse` contract schemas and exported `defaultBridgeRequest`. |
 | `integrity.cue` | Module-root `@extern(embed)` cross-artifact referential integrity check (`contracts/registry.cue` ↔ `semconv/model/manifest.yaml` ↔ `weaver.yaml`, plus `plugin.json` ↔ `upstream.#agy_cli_plugin_schema` ↔ `agy.pluginManifest` and `hooks.json` ↔ `agy.pluginHooks`). |
-| `pkg/guard/{loader,weaver_eval,seed_guard}.go` | Native `load.Config.FS` loader (`embed.FS` / `fs.FS`), Weaver bridge validator, and fail-closed worktree/implementation/CI/span evaluators. |
+| `pkg/guard/{loader,weaver_eval,seed_guard}.go` | Native `load.Config.FS` loader (`embed.FS` / `fs.FS`), Weaver bridge validator, and fail-closed worktree seed, worktree topology, basic workflow, CI merge readiness, and telemetry span evaluators. |
 | `justfile` | Task runner driving `just check`, `just vet`, `just test`, `just plugin-validate`, `just plugin-gen`, `just build`, `just install-plugin`, `just show-sync`, `just sync-go`, `just sync-json-schemas`, `just weaver-gen`, and `just weaver-diff`. |
 
 ## Stage 1: Weaver Registry Manifest
@@ -195,7 +199,17 @@ cue fmt ./cue.mod/gen/otel_semconv/semconv_gen.cue ./contracts/...
 cue vet -c ./contracts/...
 ```
 
-For runtime evaluation (`cue_go_api`), confirm `cue.mod/module.cue` specifies `language: version: "v0.18.1"` and pass `embed.FS` directly into native `load.Config.FS` via `pkg/guard/loader.go` (`FS` and `Overlay` are mutually exclusive in `cuelang.org/go v0.18.1`). Run `just check` (`just vet` + `just test`), `just show-sync`, `just weaver-gen`, or `just weaver-diff <baseline>` to drive the pipeline.
+For runtime evaluation (`cue_go_api`), confirm `cue.mod/module.cue` specifies `language: version: "v0.18.1"` and pass `embed.FS` directly into native `load.Config.FS` via `pkg/guard/loader.go` (`FS` and `Overlay` are mutually exclusive in `cuelang.org/go v0.18.1`). Run `just check` (`just vet` + `just test` + `just plugin-validate`), `just show-sync`, `just weaver-gen`, `just plugin-gen`, or `just weaver-diff <baseline>` to drive the pipeline.
+
+### Embedded CLI Guard Subcommands (`agy-admin guard`)
+
+Evaluate JSON payloads fail-closed against the embedded `contracts/basic_workflow` and `contracts/agy` contract packages:
+
+* `agy-admin guard seed --input seed.json [--policy tree-policy.json]` — evaluates `basic_workflow.admitSeed` (delegating to `git_worktree.admitSeed`).
+* `agy-admin guard topology --input topology.json [--policy hygiene-policy.json]` — evaluates `basic_workflow.validateWorktreeTopology` (enforcing locked `integration/main`, `~/src/worktrees/*` root, and immediate post-merge worker pruning).
+* `agy-admin guard workflow --input workflow.json` — evaluates `basic_workflow.validateBasicWorkflow` over `#BasicWorkflowEnvelope` (conversation, required OPEN milestone + parent/sub-issue planning, worktree seed/cleanup topology, PR lifecycle, and workflow/stage OTel spans with redaction).
+* `agy-admin guard merge --input evidence.json [--policy gate-policy.json]` — evaluates `basic_workflow.evaluateMergeReadiness` over `#MergeEvidence` (required checks, branch protection, promotion gate, and telemetry sign-off).
+* `agy-admin guard span [--input attrs.json] [--redaction=true|false]` — evaluates `agy.#ValidateSpanExport`.
 
 ### Interactive Shell Setup (`.envrc`)
 
