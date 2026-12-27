@@ -25,7 +25,11 @@ _worktreeBranchPattern: "^(integration/main|integration/[a-z0-9][a-z0-9._/-]*|fe
 
 #WorktreeBranch: string & =~_worktreeBranchPattern
 
-#WorktreePath: string & =~"^/.+" & !~"(^|/)\\.\\.(/|$)"
+_createdWorktreePathPattern: "^(/(home|Users)/[a-zA-Z0-9._-]+|/root|~)/src/worktrees/[^/].*$"
+
+#WorktreePath: string & =~"^/.+" & !~"(^|/)\\.\\.(/|$)" & !~"//+" & !~"/$"
+
+#CreatedWorktreePath: string & =~_createdWorktreePathPattern & !~"(^|/)\\.\\.(/|$)" & !~"//+" & !~"/$"
 
 #ConversationRef: #{
 	conversationId: string & !=""
@@ -42,7 +46,7 @@ _worktreeBranchPattern: "^(integration/main|integration/[a-z0-9][a-z0-9._/-]*|fe
 	baseCommit:   tree.#CommitOID
 	targetRole:   #WorktreeRole
 	targetBranch: #WorktreeBranch
-	worktreePath: #WorktreePath
+	worktreePath: #CreatedWorktreePath
 	locked:       bool
 	storage:      *"filesystem" | "memory"
 	treeSnapshot: tree.#TreeSnapshot
@@ -79,6 +83,7 @@ _worktreeBranchPattern: "^(integration/main|integration/[a-z0-9][a-z0-9._/-]*|fe
 	forbidPrunableWorktrees:          *true | bool
 	requireCleanWorktrees:            *true | bool
 	requireValidBranchNames:          *true | bool
+	requireCreatedWorktreeRoot:       *true | bool
 }
 
 #WorktreeTopologySnapshot: #{
@@ -145,6 +150,10 @@ validateWorktreeTopology: #ValidateWorktreeTopologyFn & (func(snap: #WorktreeTop
 	]
 	let _globalWorktreeViolations = [
 		for w in snap.worktrees
+		if policy.requireCreatedWorktreeRoot && w.role != "main" && !regexp.Match(_createdWorktreePathPattern, w.path) {
+			"worktree '\(w.path)' (role '\(w.role)') must be located under '~/src/worktrees/*'"
+		},
+		for w in snap.worktrees
 		if policy.forbidPrunableWorktrees && w.prunable {
 			"worktree '\(w.path)' is prunable and must be pruned via 'git worktree prune'"
 		},
@@ -171,6 +180,7 @@ defaultWorktreeHygienePolicy: #WorktreeHygienePolicy & {
 	forbidPrunableWorktrees:          true
 	requireCleanWorktrees:            true
 	requireValidBranchNames:          true
+	requireCreatedWorktreeRoot:       true
 }
 
 #SeedAdmissionVerdict: #{
@@ -260,7 +270,7 @@ _validIntegrationSeed: admitSeed({
 	baseCommit:   _sampleCommit
 	targetRole:   "integration"
 	targetBranch: "integration/main"
-	worktreePath: "/srv/worktrees/agy-admin-golang/integration-main"
+	worktreePath: "/home/dev/src/worktrees/agy-admin-golang/integration-main"
 	locked:       true
 	storage:      "filesystem"
 	treeSnapshot: _baseTree
@@ -278,7 +288,7 @@ _unlockedIntegrationRejected: admitSeed({
 	baseCommit:   _sampleCommit
 	targetRole:   "integration"
 	targetBranch: "integration/main"
-	worktreePath: "/srv/worktrees/agy-admin-golang/integration-main"
+	worktreePath: "/home/dev/src/worktrees/agy-admin-golang/integration-main"
 	locked:       false
 	treeSnapshot: _baseTree
 }, tree.defaultAgyTreePolicy) & {admitted: false}
@@ -295,7 +305,7 @@ _pinMismatchRejected: admitSeed({
 	baseCommit:   "1111111111111111111111111111111111111111"
 	targetRole:   "feature"
 	targetBranch: "feat/seed-pipeline-contracts"
-	worktreePath: "/srv/worktrees/agy-admin-golang/feat-seed-pipeline-contracts"
+	worktreePath: "/home/dev/src/worktrees/agy-admin-golang/feat-seed-pipeline-contracts"
 	locked:       false
 	treeSnapshot: _baseTree
 }, tree.defaultAgyTreePolicy) & {admitted: false}
@@ -312,9 +322,27 @@ _validFeatureSeed: admitSeed({
 	baseCommit:   _sampleCommit
 	targetRole:   "feature"
 	targetBranch: "feat/seed-pipeline-contracts"
-	worktreePath: "/srv/worktrees/agy-admin-golang/feat-seed-pipeline-contracts"
+	worktreePath: "/home/dev/src/worktrees/agy-admin-golang/feat-seed-pipeline-contracts"
 	locked:       false
 	storage:      "memory"
+	treeSnapshot: _baseTree
+}, tree.defaultAgyTreePolicy) & {admitted: true, violations: []}
+
+_tildeSeedPathValid: admitSeed({
+	seedId: "seed-feature-tilde"
+	conversation: {
+		conversationId: "conv-005"
+		surface:        "cli"
+		promptDigest:   _sampleDigest
+	}
+	repository:   "https://github.com/fatb4f/agy-admin-golang.git"
+	baseRef:      "refs/heads/main"
+	baseCommit:   _sampleCommit
+	targetRole:   "feature"
+	targetBranch: "feat/tilde-worktree-root"
+	worktreePath: "~/src/worktrees/agy-admin-golang/feat-tilde"
+	locked:       false
+	storage:      "filesystem"
 	treeSnapshot: _baseTree
 }, tree.defaultAgyTreePolicy) & {admitted: true, violations: []}
 
@@ -343,7 +371,7 @@ _validTopologyCheck: validateWorktreeTopology({
 			clean:      true
 		},
 		{
-			path:       "/srv/worktrees/agy-admin-golang/integration-main"
+			path:       "/home/dev/src/worktrees/agy-admin-golang/integration-main"
 			role:       "integration"
 			branch:     "integration/main"
 			headCommit: _sampleCommit
@@ -351,7 +379,7 @@ _validTopologyCheck: validateWorktreeTopology({
 			clean:      true
 		},
 		{
-			path:       "/srv/worktrees/agy-admin-golang/feat-worktree-prune-contract"
+			path:       "/home/dev/src/worktrees/agy-admin-golang/feat-worktree-prune-contract"
 			role:       "feature"
 			branch:     "feat/worktree-prune-contract"
 			headCommit: _sampleCommit
@@ -373,14 +401,14 @@ _unprunedMergedWorkerRejected: validateWorktreeTopology({
 			locked:     false
 		},
 		{
-			path:       "/srv/worktrees/agy-admin-golang/integration-main"
+			path:       "/home/dev/src/worktrees/agy-admin-golang/integration-main"
 			role:       "integration"
 			branch:     "integration/main"
 			headCommit: _sampleCommit
 			locked:     true
 		},
 		{
-			path:                  "/srv/worktrees/agy-admin-golang/feat-stale-worker"
+			path:                  "/home/dev/src/worktrees/agy-admin-golang/feat-stale-worker"
 			role:                  "feature"
 			branch:                "feat/stale-worker"
 			headCommit:            _sampleCommit
@@ -391,7 +419,7 @@ _unprunedMergedWorkerRejected: validateWorktreeTopology({
 }, defaultWorktreeHygienePolicy) & {
 	ok: false
 	violations: [
-		"merged worker worktree '/srv/worktrees/agy-admin-golang/feat-stale-worker' (branch 'feat/stale-worker') must be pruned immediately after merge into integration/main",
+		"merged worker worktree '/home/dev/src/worktrees/agy-admin-golang/feat-stale-worker' (branch 'feat/stale-worker') must be pruned immediately after merge into integration/main",
 	]
 }
 
@@ -407,14 +435,14 @@ _unprunedMergedMainWorkerRejected: validateWorktreeTopology({
 			locked:     false
 		},
 		{
-			path:       "/srv/worktrees/agy-admin-golang/integration-main"
+			path:       "/home/dev/src/worktrees/agy-admin-golang/integration-main"
 			role:       "integration"
 			branch:     "integration/main"
 			headCommit: _sampleCommit
 			locked:     true
 		},
 		{
-			path:           "/srv/worktrees/agy-admin-golang/feat-merged-main"
+			path:           "/home/dev/src/worktrees/agy-admin-golang/feat-merged-main"
 			role:           "feature"
 			branch:         "feat/merged-main"
 			headCommit:     _sampleCommit
@@ -425,7 +453,7 @@ _unprunedMergedMainWorkerRejected: validateWorktreeTopology({
 }, defaultWorktreeHygienePolicy) & {
 	ok: false
 	violations: [
-		"merged worker worktree '/srv/worktrees/agy-admin-golang/feat-merged-main' (branch 'feat/merged-main') must be pruned immediately after merge into integration/main",
+		"merged worker worktree '/home/dev/src/worktrees/agy-admin-golang/feat-merged-main' (branch 'feat/merged-main') must be pruned immediately after merge into integration/main",
 	]
 }
 
@@ -441,14 +469,14 @@ _invalidWorkerBranchRejected: validateWorktreeTopology({
 			locked:     false
 		},
 		{
-			path:       "/srv/worktrees/agy-admin-golang/integration-main"
+			path:       "/home/dev/src/worktrees/agy-admin-golang/integration-main"
 			role:       "integration"
 			branch:     "integration/main"
 			headCommit: _sampleCommit
 			locked:     true
 		},
 		{
-			path:       "/srv/worktrees/agy-admin-golang/compositor-display-bindings"
+			path:       "/home/dev/src/worktrees/agy-admin-golang/compositor-display-bindings"
 			role:       "feature"
 			branch:     "compositor_display_bindings"
 			headCommit: _sampleCommit
@@ -469,7 +497,7 @@ _unlockedIntegrationTopologyRejected: validateWorktreeTopology({
 			locked:     false
 		},
 		{
-			path:       "/srv/worktrees/agy-admin-golang/integration-main"
+			path:       "/home/dev/src/worktrees/agy-admin-golang/integration-main"
 			role:       "integration"
 			branch:     "integration/main"
 			headCommit: _sampleCommit
@@ -495,7 +523,7 @@ _dirtyIntegrationTopologyRejected: validateWorktreeTopology({
 			locked:     false
 		},
 		{
-			path:       "/srv/worktrees/agy-admin-golang/integration-main"
+			path:       "/home/dev/src/worktrees/agy-admin-golang/integration-main"
 			role:       "integration"
 			branch:     "integration/main"
 			headCommit: _sampleCommit
@@ -517,14 +545,14 @@ _prunableWorktreeRejected: validateWorktreeTopology({
 			locked:     false
 		},
 		{
-			path:       "/srv/worktrees/agy-admin-golang/integration-main"
+			path:       "/home/dev/src/worktrees/agy-admin-golang/integration-main"
 			role:       "integration"
 			branch:     "integration/main"
 			headCommit: _sampleCommit
 			locked:     true
 		},
 		{
-			path:       "/srv/worktrees/agy-admin-golang/feat-gone"
+			path:       "/home/dev/src/worktrees/agy-admin-golang/feat-gone"
 			role:       "feature"
 			branch:     "feat/gone"
 			headCommit: _sampleCommit
@@ -546,14 +574,14 @@ _lockedWorkerWorktreeRejected: validateWorktreeTopology({
 			locked:     false
 		},
 		{
-			path:       "/srv/worktrees/agy-admin-golang/integration-main"
+			path:       "/home/dev/src/worktrees/agy-admin-golang/integration-main"
 			role:       "integration"
 			branch:     "integration/main"
 			headCommit: _sampleCommit
 			locked:     true
 		},
 		{
-			path:       "/srv/worktrees/agy-admin-golang/feat-locked-worker"
+			path:       "/home/dev/src/worktrees/agy-admin-golang/feat-locked-worker"
 			role:       "feature"
 			branch:     "feat/locked-worker"
 			headCommit: _sampleCommit
@@ -561,6 +589,40 @@ _lockedWorkerWorktreeRejected: validateWorktreeTopology({
 		},
 	]
 }, defaultWorktreeHygienePolicy) & {ok: false}
+
+_outsideWorktreeRootRejected: validateWorktreeTopology({
+	repository:        "https://github.com/fatb4f/agy-admin-golang.git"
+	integrationBranch: "integration/main"
+	worktrees: [
+		{
+			path:       "/srv/repos/agy-admin-golang"
+			role:       "main"
+			branch:     "main"
+			headCommit: _sampleCommit
+			locked:     false
+		},
+		{
+			path:       "/home/dev/src/agy-admin-golang-worktrees/integration-main"
+			role:       "integration"
+			branch:     "integration/main"
+			headCommit: _sampleCommit
+			locked:     true
+		},
+		{
+			path:       "/srv/worktrees/agy-admin-golang/feat-outside"
+			role:       "feature"
+			branch:     "feat/outside"
+			headCommit: _sampleCommit
+			locked:     false
+		},
+	]
+}, defaultWorktreeHygienePolicy) & {
+	ok: false
+	violations: [
+		"worktree '/home/dev/src/agy-admin-golang-worktrees/integration-main' (role 'integration') must be located under '~/src/worktrees/*'",
+		"worktree '/srv/worktrees/agy-admin-golang/feat-outside' (role 'feature') must be located under '~/src/worktrees/*'",
+	]
+}
 
 _validWorktreeSeedSpan: #WorktreeSeedSpan & {
 	spanName: "agy.worktree.seed seed-integration-main"

@@ -665,7 +665,7 @@ _sampleEnvelope: {
 			baseCommit:   _sampleBaseCommit
 			targetRole:   "feature"
 			targetBranch: "feat/domain-contracts"
-			worktreePath: "/srv/worktrees/example-repo/feat-domain-contracts"
+			worktreePath: "/home/dev/src/worktrees/example-repo/feat-domain-contracts"
 			locked:       false
 			storage:      "memory"
 			treeSnapshot: {

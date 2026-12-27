@@ -4,6 +4,7 @@ import (
 	"encoding/json"
 	"os"
 	"path/filepath"
+	"strings"
 	"testing"
 
 	"github.com/agy-admin/agy-admin-go/pkg/guard"
@@ -47,7 +48,7 @@ func sampleSeed(role, branch string, locked bool) map[string]any {
 		"baseCommit":   testBaseCommit,
 		"targetRole":   role,
 		"targetBranch": branch,
-		"worktreePath": "/srv/worktrees/example-repo/unit",
+		"worktreePath": "/home/dev/src/worktrees/example-repo/unit",
 		"locked":       locked,
 		"storage":      "memory",
 		"treeSnapshot": map[string]any{
@@ -247,7 +248,7 @@ func sampleTopology(mergedWorker bool) map[string]any {
 				"mergedIntoMain":        false,
 			},
 			{
-				"path":                  "/srv/worktrees/example-repo/integration-main",
+				"path":                  "/home/dev/src/worktrees/example-repo/integration-main",
 				"role":                  "integration",
 				"branch":                "integration/main",
 				"headCommit":            testBaseCommit,
@@ -258,7 +259,7 @@ func sampleTopology(mergedWorker bool) map[string]any {
 				"mergedIntoMain":        false,
 			},
 			{
-				"path":                  "/srv/worktrees/example-repo/feat-unit-guard",
+				"path":                  "/home/dev/src/worktrees/example-repo/feat-unit-guard",
 				"role":                  "feature",
 				"branch":                "feat/unit-guard",
 				"headCommit":            testHeadCommit,
@@ -481,4 +482,72 @@ func TestGuardValidateWorktreeTopology(t *testing.T) {
 			t.Fatalf("expected unpruned merged worker worktree to fail, got %+v", v)
 		}
 	})
+
+	t.Run("non_main_worktree_outside_worktrees_root_rejected", func(t *testing.T) {
+		topo := sampleTopology(false)
+		worktrees := topo["worktrees"].([]map[string]any)
+		worktrees[1]["path"] = "/home/dev/src/agy-admin-golang-worktrees/integration-main"
+
+		v, err := g.ValidateWorktreeTopology(mustJSON(t, topo), nil)
+		if err != nil {
+			t.Fatalf("ValidateWorktreeTopology outside root: %v", err)
+		}
+		const wantSubstr = "must be located under '~/src/worktrees/*'"
+		var matched bool
+		for _, viol := range v.Violations {
+			if strings.Contains(viol, wantSubstr) {
+				matched = true
+				break
+			}
+		}
+		if v.OK || !matched {
+			t.Fatalf("expected OK=false with violation containing %q, got %+v", wantSubstr, v)
+		}
+	})
+}
+
+func TestGuardAdmitWorktreeSeedWorktreePathRoot(t *testing.T) {
+	g := loadRepoGuard(t)
+
+	validPaths := []struct {
+		name string
+		path string
+	}{
+		{"absolute_home_path", "/home/dev/src/worktrees/example-repo/unit"},
+		{"tilde_home_path", "~/src/worktrees/example-repo/unit"},
+	}
+	for _, tc := range validPaths {
+		t.Run("accepts_"+tc.name, func(t *testing.T) {
+			seed := sampleSeed("feature", "feat/unit-guard", false)
+			seed["worktreePath"] = tc.path
+			verdict, err := g.AdmitWorktreeSeed(mustJSON(t, seed), nil)
+			if err != nil {
+				t.Fatalf("AdmitWorktreeSeed(%q) unexpected error: %v", tc.path, err)
+			}
+			if !verdict.Admitted || len(verdict.Violations) != 0 {
+				t.Fatalf("AdmitWorktreeSeed(%q) expected admitted=true, got %+v", tc.path, verdict)
+			}
+		})
+	}
+
+	invalidPaths := []struct {
+		name string
+		path string
+	}{
+		{"srv_worktrees", "/srv/worktrees/example-repo/unit"},
+		{"sibling_worktrees_dir", "/home/dev/src/agy-admin-golang-worktrees/unit"},
+		{"parent_traversal", "/home/dev/src/worktrees/../escape"},
+		{"root_dir_trailing_slash", "/home/dev/src/worktrees/"},
+		{"trailing_slash", "/home/dev/src/worktrees/example-repo/unit/"},
+		{"double_slash", "/home/dev/src/worktrees/example-repo//unit"},
+	}
+	for _, tc := range invalidPaths {
+		t.Run("rejects_"+tc.name, func(t *testing.T) {
+			seed := sampleSeed("feature", "feat/unit-guard", false)
+			seed["worktreePath"] = tc.path
+			if verdict, err := g.AdmitWorktreeSeed(mustJSON(t, seed), nil); err == nil {
+				t.Fatalf("AdmitWorktreeSeed(%q) expected fail-closed error, got verdict %+v", tc.path, verdict)
+			}
+		})
+	}
 }
