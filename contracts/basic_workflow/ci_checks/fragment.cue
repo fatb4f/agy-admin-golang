@@ -104,6 +104,8 @@ defaultCheckGatePolicy: #CheckGatePolicy & {
 	}
 }
 
+#StatusCheckRollup: graphql.#StatusCheckRollup
+
 #CliPrChecksSnapshot: #{
 	headSha:  #CommitOID
 	exitCode: int & >=0
