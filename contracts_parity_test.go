@@ -470,7 +470,7 @@ result: admitSeed(seed, policy)
 			baseCommit: "`+sampleCommit+`"
 			targetRole: "integration"
 			targetBranch: "integration/main"
-			worktreePath: "/srv/worktrees/integration-main"
+			worktreePath: "/home/dev/src/worktrees/agy-admin-golang/integration-main"
 			locked: true
 			storage: "filesystem"
 			treeSnapshot: {
@@ -491,7 +491,7 @@ result: admitSeed(seed, policy)
 			baseCommit: "`+sampleCommit+`"
 			targetRole: "integration"
 			targetBranch: "integration/main"
-			worktreePath: "/srv/worktrees/integration-main"
+			worktreePath: "/home/dev/src/worktrees/agy-admin-golang/integration-main"
 			locked: false
 			storage: "filesystem"
 			treeSnapshot: {
@@ -512,7 +512,7 @@ result: admitSeed(seed, policy)
 			baseCommit: "1111111111111111111111111111111111111111"
 			targetRole: "feature"
 			targetBranch: "feat/seed-pipeline-contracts"
-			worktreePath: "/srv/worktrees/feat-seed"
+			worktreePath: "/home/dev/src/worktrees/agy-admin-golang/feat-seed"
 			locked: false
 			storage: "memory"
 			treeSnapshot: {
@@ -533,7 +533,7 @@ result: admitSeed(seed, policy)
 			baseCommit: "`+sampleCommit+`"
 			targetRole: "feature"
 			targetBranch: "feat/seed-pipeline-contracts"
-			worktreePath: "/srv/worktrees/feat-seed"
+			worktreePath: "/home/dev/src/worktrees/agy-admin-golang/feat-seed"
 			locked: false
 			storage: "filesystem"
 			treeSnapshot: {
@@ -545,12 +545,72 @@ result: admitSeed(seed, policy)
 		}`, false)
 	})
 
+	t.Run("tilde_worktree_path_admitted", func(t *testing.T) {
+		seedSrc := `{
+			seedId: "seed-tilde-path"
+			conversation: {conversationId: "c5", surface: "cli", promptDigest: "` + sampleDigest + `"}
+			repository: "https://github.com/fatb4f/agy-admin-golang.git"
+			baseRef: "refs/heads/main"
+			baseCommit: "` + sampleCommit + `"
+			targetRole: "feature"
+			targetBranch: "feat/seed-pipeline-contracts"
+			worktreePath: "~/src/worktrees/agy-admin-golang/feat-seed"
+			locked: false
+			storage: "filesystem"
+			treeSnapshot: {
+				repo: "https://github.com/fatb4f/agy-admin-golang.git"
+				ref: "refs/heads/main"
+				commitOID: "` + sampleCommit + `"
+				entries: [{path: "go.mod", kind: "file"}]
+			}
+		}`
+		seedDef := wtPkg.LookupPath(cue.ParsePath("#SyntheticHeadSeed"))
+		if err := seedDef.Unify(ctx.CompileString(seedSrc)).Validate(cue.Concrete(true)); err != nil {
+			t.Fatalf("expected ~/src/worktrees/agy-admin-golang/feat-seed to pass schema validation, got: %v", err)
+		}
+		checkAdmit(t, seedSrc, true)
+	})
+
+	t.Run("worktree_path_outside_root_fails_schema", func(t *testing.T) {
+		seedDef := wtPkg.LookupPath(cue.ParsePath("#SyntheticHeadSeed"))
+		badPaths := []string{
+			"/srv/worktrees/agy-admin-golang/feat-seed",
+			"/home/dev/src/agy-admin-golang-worktrees/feat-seed",
+			"/home/dev/src/worktrees/../escape",
+			"/home/dev/src/worktrees/",
+		}
+		for _, badPath := range badPaths {
+			seedVal := ctx.CompileString(`{
+				seedId: "seed-bad-path"
+				conversation: {conversationId: "c6", surface: "cli", promptDigest: "` + sampleDigest + `"}
+				repository: "https://github.com/fatb4f/agy-admin-golang.git"
+				baseRef: "refs/heads/main"
+				baseCommit: "` + sampleCommit + `"
+				targetRole: "feature"
+				targetBranch: "feat/seed-pipeline-contracts"
+				worktreePath: "` + badPath + `"
+				locked: false
+				storage: "filesystem"
+				treeSnapshot: {
+					repo: "https://github.com/fatb4f/agy-admin-golang.git"
+					ref: "refs/heads/main"
+					commitOID: "` + sampleCommit + `"
+					entries: [{path: "go.mod", kind: "file"}]
+				}
+			}`)
+			if err := seedDef.Unify(seedVal).Validate(cue.Concrete(true)); err == nil {
+				t.Fatalf("expected worktreePath %q outside ~/src/worktrees/* to fail #SyntheticHeadSeed validation", badPath)
+			}
+		}
+	})
+
 	t.Run("promotion_gate_enforces_integration_main_head", func(t *testing.T) {
 		gateDef := wtPkg.LookupPath(cue.ParsePath("#IntegrationPromotionGate"))
 		valid := ctx.CompileString(`{
 			sourceBranch: "feat/seed-pipeline-contracts"
 			integrationBranch: "integration/main"
 			integrationWorktreeLocked: true
+			sourceWorktreePruned: true
 			targetBaseBranch: "main"
 			prHeadBranch: "integration/main"
 			prDraft: true
@@ -564,6 +624,7 @@ result: admitSeed(seed, policy)
 			sourceBranch: "feat/seed-pipeline-contracts"
 			integrationBranch: "integration/main"
 			integrationWorktreeLocked: true
+			sourceWorktreePruned: true
 			targetBaseBranch: "main"
 			prHeadBranch: "feat/seed-pipeline-contracts"
 			prDraft: true
@@ -572,6 +633,20 @@ result: admitSeed(seed, policy)
 		}`)
 		if err := gateDef.Unify(badHead).Validate(cue.Concrete(true)); err == nil {
 			t.Fatalf("expected feature branch as prHeadBranch to fail validation")
+		}
+		unpruned := ctx.CompileString(`{
+			sourceBranch: "feat/seed-pipeline-contracts"
+			integrationBranch: "integration/main"
+			integrationWorktreeLocked: true
+			sourceWorktreePruned: false
+			targetBaseBranch: "main"
+			prHeadBranch: "integration/main"
+			prDraft: true
+			mergeStrategy: "no-ff"
+			checksPassed: true
+		}`)
+		if err := gateDef.Unify(unpruned).Validate(cue.Concrete(true)); err == nil {
+			t.Fatalf("expected sourceWorktreePruned=false to fail validation")
 		}
 	})
 
@@ -718,7 +793,7 @@ func synthImplementationEnvelope() map[string]any {
 				"baseCommit":   synthBaseCommit,
 				"targetRole":   "feature",
 				"targetBranch": "feat/domain-contracts",
-				"worktreePath": "/srv/worktrees/example-repo/feat-domain-contracts",
+				"worktreePath": "/home/dev/src/worktrees/example-repo/feat-domain-contracts",
 				"locked":       false,
 				"storage":      "memory",
 				"treeSnapshot": map[string]any{
@@ -1286,6 +1361,383 @@ func TestCIParity(t *testing.T) {
 		}
 		if err := g.CheckMergeEligibleGate(mustMarshalJSON(t, ev), nil); err == nil {
 			t.Fatalf("expected unknown field on CheckMergeEligibleGate to fail closedness validation")
+		}
+	})
+}
+
+func TestLiveRepoWorktreeTopologyParity(t *testing.T) {
+	type worktreeEntryJSON struct {
+		Path                  string `json:"path"`
+		Role                  string `json:"role"`
+		Branch                string `json:"branch"`
+		HeadCommit            string `json:"headCommit"`
+		Locked                bool   `json:"locked"`
+		Prunable              bool   `json:"prunable"`
+		Clean                 bool   `json:"clean"`
+		MergedIntoIntegration bool   `json:"mergedIntoIntegration"`
+		MergedIntoMain        bool   `json:"mergedIntoMain"`
+	}
+	type worktreeTopologyJSON struct {
+		Repository        string              `json:"repository"`
+		IntegrationBranch string              `json:"integrationBranch"`
+		Worktrees         []worktreeEntryJSON `json:"worktrees"`
+	}
+
+	g, err := guard.LoadSeedFlowContracts(contractFS)
+	if err != nil {
+		t.Fatalf("LoadSeedFlowContracts: %v", err)
+	}
+
+	samePath := func(a, b string) bool {
+		ca, cb := filepath.Clean(a), filepath.Clean(b)
+		if ca == cb {
+			return true
+		}
+		ra, errA := filepath.EvalSymlinks(ca)
+		rb, errB := filepath.EvalSymlinks(cb)
+		return errA == nil && errB == nil && ra == rb
+	}
+
+	resolveRef := func(ref string) (string, bool) {
+		out, err := exec.Command("git", "rev-parse", "--verify", "--quiet", ref).Output()
+		if err != nil {
+			return "", false
+		}
+		return strings.TrimSpace(string(out)), true
+	}
+
+	isAncestor := func(commit, ref string) bool {
+		return exec.Command("git", "merge-base", "--is-ancestor", commit, ref).Run() == nil
+	}
+
+	topOut, err := exec.Command("git", "rev-parse", "--show-toplevel").Output()
+	if err != nil {
+		t.Fatalf("git rev-parse --show-toplevel: %v", err)
+	}
+	currentTopLevel := strings.TrimSpace(string(topOut))
+
+	mainRef := "refs/heads/main"
+	mainOID, hasMainRef := resolveRef(mainRef)
+	if !hasMainRef {
+		mainRef = "refs/remotes/origin/main"
+		mainOID, hasMainRef = resolveRef(mainRef)
+	}
+	integrationRef := "refs/heads/integration/main"
+	integrationMainOID, hasIntegrationRef := resolveRef(integrationRef)
+
+	porcelainOut, err := exec.Command("git", "worktree", "list", "--porcelain").Output()
+	if err != nil {
+		t.Fatalf("git worktree list --porcelain: %v", err)
+	}
+
+	type rawWorktree struct {
+		path       string
+		headCommit string
+		branch     string
+		locked     bool
+		prunable   bool
+		bare       bool
+	}
+	var rawWorktrees []rawWorktree
+	var cur *rawWorktree
+	flush := func() {
+		if cur != nil && cur.path != "" {
+			rawWorktrees = append(rawWorktrees, *cur)
+		}
+		cur = nil
+	}
+	for _, rawLine := range strings.Split(string(porcelainOut), "\n") {
+		line := strings.TrimRight(rawLine, "\r")
+		if line == "" {
+			flush()
+			continue
+		}
+		switch {
+		case strings.HasPrefix(line, "worktree "):
+			flush()
+			cur = &rawWorktree{path: strings.TrimPrefix(line, "worktree ")}
+		case cur == nil:
+			continue
+		case strings.HasPrefix(line, "HEAD "):
+			cur.headCommit = strings.TrimSpace(strings.TrimPrefix(line, "HEAD "))
+		case strings.HasPrefix(line, "branch "):
+			b := strings.TrimSpace(strings.TrimPrefix(line, "branch "))
+			cur.branch = strings.TrimPrefix(b, "refs/heads/")
+		case line == "locked" || strings.HasPrefix(line, "locked "):
+			cur.locked = true
+		case line == "prunable" || strings.HasPrefix(line, "prunable "):
+			cur.prunable = true
+		case line == "bare":
+			cur.bare = true
+		}
+	}
+	flush()
+
+	if len(rawWorktrees) == 0 {
+		t.Fatalf("expected non-empty git worktree list --porcelain output")
+	}
+
+	var hasIntegrationWorktree bool
+	for _, wt := range rawWorktrees {
+		if wt.branch == "integration/main" {
+			hasIntegrationWorktree = true
+		}
+	}
+
+	var entries []worktreeEntryJSON
+	for _, wt := range rawWorktrees {
+		if wt.bare {
+			continue
+		}
+		branch := wt.branch
+		if branch == "" {
+			if len(rawWorktrees) == 1 {
+				if envBranch := strings.TrimSpace(os.Getenv("GITHUB_HEAD_REF")); envBranch != "" {
+					branch = envBranch
+				} else if refName := strings.TrimSpace(os.Getenv("GITHUB_REF_NAME")); refName != "" && !strings.HasSuffix(refName, "/merge") {
+					branch = refName
+				} else if hasMainRef && wt.headCommit == mainOID {
+					branch = "main"
+				}
+			}
+			if branch == "" {
+				branch = "HEAD"
+			}
+		}
+
+		var role string
+		switch {
+		case branch == "main":
+			role = "main"
+		case branch == "integration/main":
+			role = "integration"
+		case strings.HasPrefix(branch, "test/"):
+			role = "test"
+		default:
+			role = "feature"
+		}
+
+		var mergedIntoIntegration, mergedIntoMain bool
+		freshlySeeded := (hasMainRef && wt.headCommit == mainOID) || (hasIntegrationRef && wt.headCommit == integrationMainOID)
+		if role != "main" && role != "integration" && wt.headCommit != "" && !freshlySeeded {
+			if hasIntegrationRef {
+				mergedIntoIntegration = isAncestor(wt.headCommit, integrationRef)
+			}
+			if hasMainRef {
+				mergedIntoMain = isAncestor(wt.headCommit, mainRef)
+			}
+		}
+
+		var clean bool
+		if wt.prunable {
+			clean = false
+		} else if samePath(wt.path, currentTopLevel) {
+			_, statErr := os.Stat(filepath.Join(wt.path, "semconv", "dist"))
+			clean = os.IsNotExist(statErr)
+		} else {
+			stOut, err := exec.Command("git", "-C", wt.path, "status", "--porcelain", "--ignored=matching").Output()
+			if err != nil {
+				t.Fatalf("git -C %s status --porcelain --ignored=matching: %v", wt.path, err)
+			}
+			clean = len(bytes.TrimSpace(stOut)) == 0
+		}
+
+		entries = append(entries, worktreeEntryJSON{
+			Path:                  wt.path,
+			Role:                  role,
+			Branch:                branch,
+			HeadCommit:            wt.headCommit,
+			Locked:                wt.locked,
+			Prunable:              wt.prunable,
+			Clean:                 clean,
+			MergedIntoIntegration: mergedIntoIntegration,
+			MergedIntoMain:        mergedIntoMain,
+		})
+	}
+
+	liveSnap := worktreeTopologyJSON{
+		Repository:        "https://github.com/fatb4f/agy-admin-golang.git",
+		IntegrationBranch: "integration/main",
+		Worktrees:         entries,
+	}
+
+	var livePolicyJSON []byte
+	if !hasIntegrationWorktree {
+		livePolicyJSON = mustMarshalJSON(t, map[string]any{
+			"requireLockedIntegrationWorktree": false,
+			"pruneMergedWorkerWorktrees":       true,
+			"forbidLockedWorkerWorktrees":      true,
+			"forbidPrunableWorktrees":          true,
+			"requireCleanWorktrees":            true,
+			"requireValidBranchNames":          true,
+			"requireCreatedWorktreeRoot":       len(rawWorktrees) > 1,
+		})
+	}
+
+	t.Run("live_repo_topology_passes", func(t *testing.T) {
+		if len(rawWorktrees) == 1 && len(entries) == 1 {
+			if entries[0].Branch == "HEAD" {
+				t.Skipf("skipping live topology check in detached single-checkout clone (HEAD=%s)", entries[0].HeadCommit)
+			}
+			if entries[0].Role == "integration" && !entries[0].Locked {
+				t.Skipf("skipping live topology check in single-checkout integration/main clone (primary worktree cannot be locked)")
+			}
+		}
+		v, err := g.ValidateWorktreeTopology(mustMarshalJSON(t, liveSnap), livePolicyJSON)
+		if err != nil {
+			t.Fatalf("ValidateWorktreeTopology live repo error: %v", err)
+		}
+		if !v.OK || len(v.Violations) != 0 {
+			t.Fatalf("live repo worktree topology rejected: ok=%v violations=%v snapshot=%+v", v.OK, v.Violations, liveSnap)
+		}
+	})
+
+	baseSynth := func() worktreeTopologyJSON {
+		return worktreeTopologyJSON{
+			Repository:        "https://github.com/fatb4f/agy-admin-golang.git",
+			IntegrationBranch: "integration/main",
+			Worktrees: []worktreeEntryJSON{
+				{
+					Path:       "/srv/repos/agy-admin-golang",
+					Role:       "main",
+					Branch:     "main",
+					HeadCommit: synthBaseCommit,
+					Clean:      true,
+				},
+				{
+					Path:       "/home/dev/src/worktrees/agy-admin-golang/integration-main",
+					Role:       "integration",
+					Branch:     "integration/main",
+					HeadCommit: synthBaseCommit,
+					Locked:     true,
+					Clean:      true,
+				},
+				{
+					Path:       "/home/dev/src/worktrees/agy-admin-golang/feat-worktree-prune-contract",
+					Role:       "feature",
+					Branch:     "feat/worktree-prune-contract",
+					HeadCommit: synthHeadCommit,
+					Clean:      true,
+				},
+			},
+		}
+	}
+
+	t.Run("synthetic_valid_topology_passes", func(t *testing.T) {
+		v, err := g.ValidateWorktreeTopology(mustMarshalJSON(t, baseSynth()), nil)
+		if err != nil {
+			t.Fatalf("ValidateWorktreeTopology synthetic valid error: %v", err)
+		}
+		if !v.OK || len(v.Violations) != 0 {
+			t.Fatalf("expected synthetic valid topology to pass, got %+v", v)
+		}
+	})
+
+	t.Run("rejects_unpruned_worker_merged_into_integration", func(t *testing.T) {
+		snap := baseSynth()
+		snap.Worktrees[2].MergedIntoIntegration = true
+		v, err := g.ValidateWorktreeTopology(mustMarshalJSON(t, snap), nil)
+		if err != nil {
+			t.Fatalf("ValidateWorktreeTopology error: %v", err)
+		}
+		if v.OK || !containsSubstring(v.Violations, "must be pruned immediately") {
+			t.Fatalf("expected unpruned worker merged into integration/main to be rejected, got %+v", v)
+		}
+	})
+
+	t.Run("rejects_unpruned_worker_merged_into_main", func(t *testing.T) {
+		snap := baseSynth()
+		snap.Worktrees[2].MergedIntoMain = true
+		v, err := g.ValidateWorktreeTopology(mustMarshalJSON(t, snap), nil)
+		if err != nil {
+			t.Fatalf("ValidateWorktreeTopology error: %v", err)
+		}
+		if v.OK || !containsSubstring(v.Violations, "must be pruned immediately") {
+			t.Fatalf("expected unpruned worker merged into main to be rejected, got %+v", v)
+		}
+	})
+
+	t.Run("rejects_nonconforming_worker_branch_name", func(t *testing.T) {
+		snap := baseSynth()
+		snap.Worktrees[2].Branch = "compositor_display_bindings"
+		v, err := g.ValidateWorktreeTopology(mustMarshalJSON(t, snap), nil)
+		if err != nil {
+			t.Fatalf("ValidateWorktreeTopology error: %v", err)
+		}
+		if v.OK || len(v.Violations) == 0 {
+			t.Fatalf("expected non-conforming worker branch name to be rejected, got %+v", v)
+		}
+	})
+
+	t.Run("rejects_unlocked_integration_worktree", func(t *testing.T) {
+		snap := baseSynth()
+		snap.Worktrees[1].Locked = false
+		v, err := g.ValidateWorktreeTopology(mustMarshalJSON(t, snap), nil)
+		if err != nil {
+			t.Fatalf("ValidateWorktreeTopology error: %v", err)
+		}
+		if v.OK || !containsSubstring(v.Violations, "integration/main worktree must be locked") {
+			t.Fatalf("expected unlocked integration worktree to be rejected, got %+v", v)
+		}
+	})
+
+	t.Run("rejects_dirty_worktree", func(t *testing.T) {
+		snap := baseSynth()
+		snap.Worktrees[1].Clean = false
+		v, err := g.ValidateWorktreeTopology(mustMarshalJSON(t, snap), nil)
+		if err != nil {
+			t.Fatalf("ValidateWorktreeTopology error: %v", err)
+		}
+		if v.OK || len(v.Violations) == 0 {
+			t.Fatalf("expected dirty worktree to be rejected, got %+v", v)
+		}
+	})
+
+	t.Run("rejects_locked_worker_worktree", func(t *testing.T) {
+		snap := baseSynth()
+		snap.Worktrees[2].Locked = true
+		v, err := g.ValidateWorktreeTopology(mustMarshalJSON(t, snap), nil)
+		if err != nil {
+			t.Fatalf("ValidateWorktreeTopology error: %v", err)
+		}
+		if v.OK || len(v.Violations) == 0 {
+			t.Fatalf("expected locked worker worktree to be rejected, got %+v", v)
+		}
+	})
+
+	t.Run("rejects_prunable_worktree", func(t *testing.T) {
+		snap := baseSynth()
+		snap.Worktrees[2].Prunable = true
+		v, err := g.ValidateWorktreeTopology(mustMarshalJSON(t, snap), nil)
+		if err != nil {
+			t.Fatalf("ValidateWorktreeTopology error: %v", err)
+		}
+		if v.OK || len(v.Violations) == 0 {
+			t.Fatalf("expected prunable worktree to be rejected, got %+v", v)
+		}
+	})
+
+	t.Run("rejects_integration_worktree_outside_worktrees_root", func(t *testing.T) {
+		snap := baseSynth()
+		snap.Worktrees[1].Path = "/home/dev/src/agy-admin-golang-worktrees/integration-main"
+		v, err := g.ValidateWorktreeTopology(mustMarshalJSON(t, snap), nil)
+		if err != nil {
+			t.Fatalf("ValidateWorktreeTopology error: %v", err)
+		}
+		if v.OK || !containsSubstring(v.Violations, "must be located under '~/src/worktrees/*'") {
+			t.Fatalf("expected integration worktree outside ~/src/worktrees/* to be rejected, got %+v", v)
+		}
+	})
+
+	t.Run("rejects_worker_worktree_outside_worktrees_root", func(t *testing.T) {
+		snap := baseSynth()
+		snap.Worktrees[2].Path = "/srv/worktrees/agy-admin-golang/feat-outside"
+		v, err := g.ValidateWorktreeTopology(mustMarshalJSON(t, snap), nil)
+		if err != nil {
+			t.Fatalf("ValidateWorktreeTopology error: %v", err)
+		}
+		if v.OK || !containsSubstring(v.Violations, "must be located under '~/src/worktrees/*'") {
+			t.Fatalf("expected worker worktree outside ~/src/worktrees/* to be rejected, got %+v", v)
 		}
 	})
 }

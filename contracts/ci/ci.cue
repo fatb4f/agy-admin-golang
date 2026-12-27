@@ -278,6 +278,7 @@ evaluateMergeReadiness: #EvaluateMergeReadinessFn & (func(ev: #CIEvidence, polic
 					_pg.targetBaseBranch != "main" ||
 						_pg.prHeadBranch != "integration/main" ||
 						!_pg.integrationWorktreeLocked ||
+						!_pg.sourceWorktreePruned ||
 						!_pg.checksPassed)
 			}
 			v: *false | bool
@@ -837,7 +838,7 @@ _sampleImpl: {
 			baseCommit:   _sampleBaseCommit
 			targetRole:   "feature"
 			targetBranch: "feat/ci-contracts"
-			worktreePath: "/srv/worktrees/example-repo/feat-ci-contracts"
+			worktreePath: "/home/dev/src/worktrees/example-repo/feat-ci-contracts"
 			locked:       false
 			storage:      "memory"
 			treeSnapshot: {

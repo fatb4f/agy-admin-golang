@@ -4,6 +4,7 @@ import (
 	"encoding/json"
 	"os"
 	"path/filepath"
+	"strings"
 	"testing"
 
 	"github.com/agy-admin/agy-admin-go/pkg/guard"
@@ -47,7 +48,7 @@ func sampleSeed(role, branch string, locked bool) map[string]any {
 		"baseCommit":   testBaseCommit,
 		"targetRole":   role,
 		"targetBranch": branch,
-		"worktreePath": "/srv/worktrees/example-repo/unit",
+		"worktreePath": "/home/dev/src/worktrees/example-repo/unit",
 		"locked":       locked,
 		"storage":      "memory",
 		"treeSnapshot": map[string]any{
@@ -230,6 +231,48 @@ func sampleEvidence() map[string]any {
 	}
 }
 
+func sampleTopology(mergedWorker bool) map[string]any {
+	return map[string]any{
+		"repository":        "https://github.com/example-org/example-repo.git",
+		"integrationBranch": "integration/main",
+		"worktrees": []map[string]any{
+			{
+				"path":                  "/srv/repos/example-repo",
+				"role":                  "main",
+				"branch":                "main",
+				"headCommit":            testBaseCommit,
+				"locked":                false,
+				"prunable":              false,
+				"clean":                 true,
+				"mergedIntoIntegration": false,
+				"mergedIntoMain":        false,
+			},
+			{
+				"path":                  "/home/dev/src/worktrees/example-repo/integration-main",
+				"role":                  "integration",
+				"branch":                "integration/main",
+				"headCommit":            testBaseCommit,
+				"locked":                true,
+				"prunable":              false,
+				"clean":                 true,
+				"mergedIntoIntegration": false,
+				"mergedIntoMain":        false,
+			},
+			{
+				"path":                  "/home/dev/src/worktrees/example-repo/feat-unit-guard",
+				"role":                  "feature",
+				"branch":                "feat/unit-guard",
+				"headCommit":            testHeadCommit,
+				"locked":                false,
+				"prunable":              false,
+				"clean":                 true,
+				"mergedIntoIntegration": mergedWorker,
+				"mergedIntoMain":        false,
+			},
+		},
+	}
+}
+
 func TestGuardNilAndMissingPackagesFailClosed(t *testing.T) {
 	cases := []struct {
 		name string
@@ -245,6 +288,9 @@ func TestGuardNilAndMissingPackagesFailClosed(t *testing.T) {
 			}
 			if _, err := tc.g.AdmitWorktreeSeed([]byte(`{}`), nil); err == nil {
 				t.Fatalf("AdmitWorktreeSeed expected error, got nil")
+			}
+			if _, err := tc.g.ValidateWorktreeTopology([]byte(`{}`), nil); err == nil {
+				t.Fatalf("ValidateWorktreeTopology expected error, got nil")
 			}
 			if _, err := tc.g.ValidateImplementation([]byte(`{}`)); err == nil {
 				t.Fatalf("ValidateImplementation expected error, got nil")
@@ -324,6 +370,9 @@ func TestGuardStrictJSONAndClosednessFailClosed(t *testing.T) {
 		if _, err := g.AdmitWorktreeSeed(raw, nil); err == nil {
 			t.Fatalf("AdmitWorktreeSeed accepted invalid input %q", string(raw))
 		}
+		if _, err := g.ValidateWorktreeTopology(raw, nil); err == nil {
+			t.Fatalf("ValidateWorktreeTopology accepted invalid input %q", string(raw))
+		}
 		if _, err := g.ValidateImplementation(raw); err == nil {
 			t.Fatalf("ValidateImplementation accepted invalid input %q", string(raw))
 		}
@@ -341,6 +390,19 @@ func TestGuardStrictJSONAndClosednessFailClosed(t *testing.T) {
 	}
 	if _, err := g.AdmitWorktreeSeed(validSeed, []byte(`{"unknownPolicy": true}`)); err == nil {
 		t.Fatalf("expected unknown tree policy field to fail closed")
+	}
+
+	validTopo := mustJSON(t, sampleTopology(false))
+	if _, err := g.ValidateWorktreeTopology(validTopo, []byte(`{bad`)); err == nil {
+		t.Fatalf("expected malformed worktree hygiene policyJSON to fail closed")
+	}
+	if _, err := g.ValidateWorktreeTopology(validTopo, []byte(`{"unknownPolicy": true}`)); err == nil {
+		t.Fatalf("expected unknown worktree hygiene policy field to fail closed")
+	}
+	unknownFieldTopo := sampleTopology(false)
+	unknownFieldTopo["unexpectedField"] = true
+	if _, err := g.ValidateWorktreeTopology(mustJSON(t, unknownFieldTopo), nil); err == nil {
+		t.Fatalf("expected unknown field on worktree topology snapshot to fail closed")
 	}
 
 	validEv := mustJSON(t, sampleEvidence())
@@ -395,5 +457,97 @@ func TestGuardLoadSeedFlowContractsFromFS(t *testing.T) {
 	delete(missingTelemetry, "telemetry")
 	if err := g.CheckMergeEligibleGate(mustJSON(t, missingTelemetry), nil); err == nil {
 		t.Fatalf("expected CheckMergeEligibleGate to fail when telemetry is missing")
+	}
+}
+
+func TestGuardValidateWorktreeTopology(t *testing.T) {
+	g := loadRepoGuard(t)
+
+	t.Run("valid_topology_passes", func(t *testing.T) {
+		v, err := g.ValidateWorktreeTopology(mustJSON(t, sampleTopology(false)), nil)
+		if err != nil {
+			t.Fatalf("ValidateWorktreeTopology valid: %v", err)
+		}
+		if !v.OK || len(v.Violations) != 0 {
+			t.Fatalf("expected OK=true with no violations, got %+v", v)
+		}
+	})
+
+	t.Run("unpruned_merged_worker_rejected", func(t *testing.T) {
+		v, err := g.ValidateWorktreeTopology(mustJSON(t, sampleTopology(true)), nil)
+		if err != nil {
+			t.Fatalf("ValidateWorktreeTopology merged worker: %v", err)
+		}
+		if v.OK || len(v.Violations) == 0 {
+			t.Fatalf("expected unpruned merged worker worktree to fail, got %+v", v)
+		}
+	})
+
+	t.Run("non_main_worktree_outside_worktrees_root_rejected", func(t *testing.T) {
+		topo := sampleTopology(false)
+		worktrees := topo["worktrees"].([]map[string]any)
+		worktrees[1]["path"] = "/home/dev/src/agy-admin-golang-worktrees/integration-main"
+
+		v, err := g.ValidateWorktreeTopology(mustJSON(t, topo), nil)
+		if err != nil {
+			t.Fatalf("ValidateWorktreeTopology outside root: %v", err)
+		}
+		const wantSubstr = "must be located under '~/src/worktrees/*'"
+		var matched bool
+		for _, viol := range v.Violations {
+			if strings.Contains(viol, wantSubstr) {
+				matched = true
+				break
+			}
+		}
+		if v.OK || !matched {
+			t.Fatalf("expected OK=false with violation containing %q, got %+v", wantSubstr, v)
+		}
+	})
+}
+
+func TestGuardAdmitWorktreeSeedWorktreePathRoot(t *testing.T) {
+	g := loadRepoGuard(t)
+
+	validPaths := []struct {
+		name string
+		path string
+	}{
+		{"absolute_home_path", "/home/dev/src/worktrees/example-repo/unit"},
+		{"tilde_home_path", "~/src/worktrees/example-repo/unit"},
+	}
+	for _, tc := range validPaths {
+		t.Run("accepts_"+tc.name, func(t *testing.T) {
+			seed := sampleSeed("feature", "feat/unit-guard", false)
+			seed["worktreePath"] = tc.path
+			verdict, err := g.AdmitWorktreeSeed(mustJSON(t, seed), nil)
+			if err != nil {
+				t.Fatalf("AdmitWorktreeSeed(%q) unexpected error: %v", tc.path, err)
+			}
+			if !verdict.Admitted || len(verdict.Violations) != 0 {
+				t.Fatalf("AdmitWorktreeSeed(%q) expected admitted=true, got %+v", tc.path, verdict)
+			}
+		})
+	}
+
+	invalidPaths := []struct {
+		name string
+		path string
+	}{
+		{"srv_worktrees", "/srv/worktrees/example-repo/unit"},
+		{"sibling_worktrees_dir", "/home/dev/src/agy-admin-golang-worktrees/unit"},
+		{"parent_traversal", "/home/dev/src/worktrees/../escape"},
+		{"root_dir_trailing_slash", "/home/dev/src/worktrees/"},
+		{"trailing_slash", "/home/dev/src/worktrees/example-repo/unit/"},
+		{"double_slash", "/home/dev/src/worktrees/example-repo//unit"},
+	}
+	for _, tc := range invalidPaths {
+		t.Run("rejects_"+tc.name, func(t *testing.T) {
+			seed := sampleSeed("feature", "feat/unit-guard", false)
+			seed["worktreePath"] = tc.path
+			if verdict, err := g.AdmitWorktreeSeed(mustJSON(t, seed), nil); err == nil {
+				t.Fatalf("AdmitWorktreeSeed(%q) expected fail-closed error, got verdict %+v", tc.path, verdict)
+			}
+		})
 	}
 }
