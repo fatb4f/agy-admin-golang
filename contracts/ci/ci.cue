@@ -278,6 +278,7 @@ evaluateMergeReadiness: #EvaluateMergeReadinessFn & (func(ev: #CIEvidence, polic
 					_pg.targetBaseBranch != "main" ||
 						_pg.prHeadBranch != "integration/main" ||
 						!_pg.integrationWorktreeLocked ||
+						!_pg.sourceWorktreePruned ||
 						!_pg.checksPassed)
 			}
 			v: *false | bool

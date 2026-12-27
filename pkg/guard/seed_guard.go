@@ -15,6 +15,12 @@ type SeedAdmissionVerdict struct {
 	Violations []string `json:"violations"`
 }
 
+// WorktreeHygieneVerdict matches worktree.#WorktreeHygieneVerdict.
+type WorktreeHygieneVerdict struct {
+	OK         bool     `json:"ok"`
+	Violations []string `json:"violations"`
+}
+
 // ImplementationVerdict matches implementation.#ImplementationVerdict.
 type ImplementationVerdict struct {
 	OK         bool     `json:"ok"`
@@ -224,6 +230,70 @@ result: admitSeed(seed, policy)
 	var verdict SeedAdmissionVerdict
 	if err := decodeStrictVerdict(res, &verdict, "admitSeed"); err != nil {
 		return SeedAdmissionVerdict{}, err
+	}
+	return verdict, nil
+}
+
+// ValidateWorktreeTopology validates topoJSON against
+// worktree.#WorktreeTopologySnapshot and policyJSON (or
+// worktree.defaultWorktreeHygienePolicy when empty) against
+// worktree.#WorktreeHygienePolicy, then evaluates
+// worktree.validateWorktreeTopology fail-closed.
+func (g *Guard) ValidateWorktreeTopology(topoJSON, policyJSON []byte) (WorktreeHygieneVerdict, error) {
+	wtPkg, err := g.requirePackage("worktree")
+	if err != nil {
+		return WorktreeHygieneVerdict{}, err
+	}
+
+	topoVal, err := g.compileStrictJSONObject(topoJSON, "worktree topology snapshot")
+	if err != nil {
+		return WorktreeHygieneVerdict{}, err
+	}
+	topoSchema := wtPkg.LookupPath(cue.ParsePath("#WorktreeTopologySnapshot"))
+	if err := topoSchema.Err(); err != nil {
+		return WorktreeHygieneVerdict{}, fmt.Errorf("lookup #WorktreeTopologySnapshot: %w", err)
+	}
+	if err := topoSchema.Unify(topoVal).Validate(cue.Concrete(true)); err != nil {
+		return WorktreeHygieneVerdict{}, fmt.Errorf("worktree topology snapshot failed contract validation: %w", err)
+	}
+
+	var policyVal cue.Value
+	if len(bytes.TrimSpace(policyJSON)) == 0 {
+		policyVal = wtPkg.LookupPath(cue.ParsePath("defaultWorktreeHygienePolicy"))
+		if err := policyVal.Err(); err != nil {
+			return WorktreeHygieneVerdict{}, fmt.Errorf("lookup defaultWorktreeHygienePolicy: %w", err)
+		}
+	} else {
+		rawPolicy, err := g.compileStrictJSONObject(policyJSON, "worktree hygiene policy")
+		if err != nil {
+			return WorktreeHygieneVerdict{}, err
+		}
+		policySchema := wtPkg.LookupPath(cue.ParsePath("#WorktreeHygienePolicy"))
+		if err := policySchema.Err(); err != nil {
+			return WorktreeHygieneVerdict{}, fmt.Errorf("lookup #WorktreeHygienePolicy: %w", err)
+		}
+		if err := policySchema.Unify(rawPolicy).Validate(cue.Concrete(true)); err != nil {
+			return WorktreeHygieneVerdict{}, fmt.Errorf("worktree hygiene policy failed contract validation: %w", err)
+		}
+		policyVal = rawPolicy
+	}
+
+	harness := g.ctx.CompileString(`@experiment(functions)
+snap: _
+policy: _
+result: validateWorktreeTopology(snap, policy)
+`, cue.Scope(wtPkg))
+	if err := harness.Err(); err != nil {
+		return WorktreeHygieneVerdict{}, fmt.Errorf("compile validateWorktreeTopology harness: %w", err)
+	}
+	res := harness.
+		FillPath(cue.ParsePath("snap"), topoVal).
+		FillPath(cue.ParsePath("policy"), policyVal).
+		LookupPath(cue.ParsePath("result"))
+
+	var verdict WorktreeHygieneVerdict
+	if err := decodeStrictVerdict(res, &verdict, "validateWorktreeTopology"); err != nil {
+		return WorktreeHygieneVerdict{}, err
 	}
 	return verdict, nil
 }
