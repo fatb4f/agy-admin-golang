@@ -230,6 +230,48 @@ func sampleEvidence() map[string]any {
 	}
 }
 
+func sampleTopology(mergedWorker bool) map[string]any {
+	return map[string]any{
+		"repository":        "https://github.com/example-org/example-repo.git",
+		"integrationBranch": "integration/main",
+		"worktrees": []map[string]any{
+			{
+				"path":                  "/srv/repos/example-repo",
+				"role":                  "main",
+				"branch":                "main",
+				"headCommit":            testBaseCommit,
+				"locked":                false,
+				"prunable":              false,
+				"clean":                 true,
+				"mergedIntoIntegration": false,
+				"mergedIntoMain":        false,
+			},
+			{
+				"path":                  "/srv/worktrees/example-repo/integration-main",
+				"role":                  "integration",
+				"branch":                "integration/main",
+				"headCommit":            testBaseCommit,
+				"locked":                true,
+				"prunable":              false,
+				"clean":                 true,
+				"mergedIntoIntegration": false,
+				"mergedIntoMain":        false,
+			},
+			{
+				"path":                  "/srv/worktrees/example-repo/feat-unit-guard",
+				"role":                  "feature",
+				"branch":                "feat/unit-guard",
+				"headCommit":            testHeadCommit,
+				"locked":                false,
+				"prunable":              false,
+				"clean":                 true,
+				"mergedIntoIntegration": mergedWorker,
+				"mergedIntoMain":        false,
+			},
+		},
+	}
+}
+
 func TestGuardNilAndMissingPackagesFailClosed(t *testing.T) {
 	cases := []struct {
 		name string
@@ -245,6 +287,9 @@ func TestGuardNilAndMissingPackagesFailClosed(t *testing.T) {
 			}
 			if _, err := tc.g.AdmitWorktreeSeed([]byte(`{}`), nil); err == nil {
 				t.Fatalf("AdmitWorktreeSeed expected error, got nil")
+			}
+			if _, err := tc.g.ValidateWorktreeTopology([]byte(`{}`), nil); err == nil {
+				t.Fatalf("ValidateWorktreeTopology expected error, got nil")
 			}
 			if _, err := tc.g.ValidateImplementation([]byte(`{}`)); err == nil {
 				t.Fatalf("ValidateImplementation expected error, got nil")
@@ -324,6 +369,9 @@ func TestGuardStrictJSONAndClosednessFailClosed(t *testing.T) {
 		if _, err := g.AdmitWorktreeSeed(raw, nil); err == nil {
 			t.Fatalf("AdmitWorktreeSeed accepted invalid input %q", string(raw))
 		}
+		if _, err := g.ValidateWorktreeTopology(raw, nil); err == nil {
+			t.Fatalf("ValidateWorktreeTopology accepted invalid input %q", string(raw))
+		}
 		if _, err := g.ValidateImplementation(raw); err == nil {
 			t.Fatalf("ValidateImplementation accepted invalid input %q", string(raw))
 		}
@@ -341,6 +389,19 @@ func TestGuardStrictJSONAndClosednessFailClosed(t *testing.T) {
 	}
 	if _, err := g.AdmitWorktreeSeed(validSeed, []byte(`{"unknownPolicy": true}`)); err == nil {
 		t.Fatalf("expected unknown tree policy field to fail closed")
+	}
+
+	validTopo := mustJSON(t, sampleTopology(false))
+	if _, err := g.ValidateWorktreeTopology(validTopo, []byte(`{bad`)); err == nil {
+		t.Fatalf("expected malformed worktree hygiene policyJSON to fail closed")
+	}
+	if _, err := g.ValidateWorktreeTopology(validTopo, []byte(`{"unknownPolicy": true}`)); err == nil {
+		t.Fatalf("expected unknown worktree hygiene policy field to fail closed")
+	}
+	unknownFieldTopo := sampleTopology(false)
+	unknownFieldTopo["unexpectedField"] = true
+	if _, err := g.ValidateWorktreeTopology(mustJSON(t, unknownFieldTopo), nil); err == nil {
+		t.Fatalf("expected unknown field on worktree topology snapshot to fail closed")
 	}
 
 	validEv := mustJSON(t, sampleEvidence())
@@ -396,4 +457,28 @@ func TestGuardLoadSeedFlowContractsFromFS(t *testing.T) {
 	if err := g.CheckMergeEligibleGate(mustJSON(t, missingTelemetry), nil); err == nil {
 		t.Fatalf("expected CheckMergeEligibleGate to fail when telemetry is missing")
 	}
+}
+
+func TestGuardValidateWorktreeTopology(t *testing.T) {
+	g := loadRepoGuard(t)
+
+	t.Run("valid_topology_passes", func(t *testing.T) {
+		v, err := g.ValidateWorktreeTopology(mustJSON(t, sampleTopology(false)), nil)
+		if err != nil {
+			t.Fatalf("ValidateWorktreeTopology valid: %v", err)
+		}
+		if !v.OK || len(v.Violations) != 0 {
+			t.Fatalf("expected OK=true with no violations, got %+v", v)
+		}
+	})
+
+	t.Run("unpruned_merged_worker_rejected", func(t *testing.T) {
+		v, err := g.ValidateWorktreeTopology(mustJSON(t, sampleTopology(true)), nil)
+		if err != nil {
+			t.Fatalf("ValidateWorktreeTopology merged worker: %v", err)
+		}
+		if v.OK || len(v.Violations) == 0 {
+			t.Fatalf("expected unpruned merged worker worktree to fail, got %+v", v)
+		}
+	})
 }
