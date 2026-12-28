@@ -6,6 +6,7 @@ The `agy-admin` binary embeds the entire CUE `v0.18.1` module via `embed.FS` and
 
 | Gate | Command | CUE Entrypoint | Fail-Closed Guarantees |
 | --- | --- | --- | --- |
+| Tree Policy | `agy-admin guard tree` | `basic_workflow.validateTree` (delegating to `git_worktree.validateTree`) | Enforces allowed repository roots, forbidden prefixes/`.env`/secrets, and clean tracked worktrees at concrete `commitOID`. |
 | Worktree Seed | `agy-admin guard seed` | `basic_workflow.admitSeed` (delegating to `git_worktree.admitSeed`) | Enforces `main` HEAD -> locked `integration/main`, `integration/main` HEAD -> unlocked worker worktree, pinned `baseCommit`, `~/src/worktrees/*` root, allowed roots, no `.env`/secrets, clean tracked tree. |
 | Worktree Topology | `agy-admin guard topology` | `basic_workflow.validateWorktreeTopology` | Enforces locked `integration/main`, `~/src/worktrees/*` root, valid branch naming, clean/non-prunable worktrees, and immediate post-merge worker worktree deletion/pruning. |
 | Basic Workflow | `agy-admin guard workflow` | `basic_workflow.validateBasicWorkflow` | Validates `#BasicWorkflowEnvelope`: conversation execution, required OPEN milestone (`integration/main` PR represents the parent issue; each worker worktree/PR from `integration/main` HEAD represents a milestone sub-issue), cleanup deletion verification, PR lifecycle parity, and workflow/stage OTel spans with redaction. |
@@ -20,7 +21,7 @@ The `agy-admin` binary embeds the entire CUE `v0.18.1` module via `embed.FS` and
 | `scripts/workflow_create_worker.sh` | 5b. Worker Seed | Requires locked `integration/main`, enforces `refs/heads/integration/main` base and `feat/*\|fix/*\|test/*` branch for a milestone sub-issue, creates unlocked worker tree under `~/src/worktrees/<repo>/*`, verifies via `agy-admin guard seed`. |
 | `scripts/workflow_open_pr.sh` | 6. PR Lifecycle | Enforces worker PRs target `integration/main` (`Closes #<sub-issue>`, forbids closing parent issue) and integration PRs target `main` from locked `integration/main` (`Closes #<parent-issue>`, default `--draft`), with optional `agy-admin guard workflow`. |
 | `scripts/workflow_cleanup_worktree.sh` | 7. Cleanup & Pruning | Refuses removing `main`, `integration/main`, or locked trees; removes merged worker trees (`git worktree remove` + `git worktree prune`), deletes merged local worker branches, and verifies via `agy-admin guard topology` and optional `guard workflow`. |
-| `scripts/workflow_verify.sh` | Inspection / Audit | Emits live `#TreeSnapshot` / `#WorktreeTopologySnapshot` JSON and evaluates `agy-admin guard <seed\|topology\|workflow\|merge\|span>`. |
+| `scripts/workflow_verify.sh` | Inspection / Audit | Emits live `#TreeSnapshot` / `#WorktreeTopologySnapshot` JSON and evaluates `agy-admin guard <tree\|seed\|topology\|workflow\|merge\|span>`. |
 
 ## Plugin Health Verification
 

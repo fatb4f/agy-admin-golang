@@ -175,17 +175,17 @@ while IFS=$'\t' read -r wt_p wt_h wt_b wt_l wt_pr; do
       agy_wf_die "refusing to remove locked worktree '$wt_p' (branch '$wt_b')"
     fi
 
+    # Check merge ancestry against integration/main or main for every candidate
+    merged_ok=false
+    if [[ -n "$INT_OID" && -n "$wt_h" ]] && agy_wf_is_ancestor "$PRIMARY_DIR" "$wt_h" "$INT_REF"; then
+      merged_ok=true
+    elif [[ -n "$MAIN_OID" && -n "$wt_h" ]] && agy_wf_is_ancestor "$PRIMARY_DIR" "$wt_h" "$MAIN_REF"; then
+      merged_ok=true
+    fi
+
     # Verify merge ancestry unless --allow-unmerged was explicitly passed
-    if [[ "$ALLOW_UNMERGED" != "true" && "$wt_pr" != "true" ]]; then
-      merged_ok=false
-      if [[ -n "$INT_OID" && -n "$wt_h" ]] && agy_wf_is_ancestor "$PRIMARY_DIR" "$wt_h" "$INT_REF"; then
-        merged_ok=true
-      elif [[ -n "$MAIN_OID" && -n "$wt_h" ]] && agy_wf_is_ancestor "$PRIMARY_DIR" "$wt_h" "$MAIN_REF"; then
-        merged_ok=true
-      fi
-      if [[ "$merged_ok" != "true" ]]; then
-        agy_wf_die "worker worktree '$wt_p' (branch '$wt_b', HEAD $wt_h) is not merged into '$INTEGRATION_BRANCH' (pass --allow-unmerged to override)"
-      fi
+    if [[ "$ALLOW_UNMERGED" != "true" && "$wt_pr" != "true" && "$merged_ok" != "true" ]]; then
+      agy_wf_die "worker worktree '$wt_p' (branch '$wt_b', HEAD $wt_h) is not merged into '$INTEGRATION_BRANCH' (pass --allow-unmerged to override)"
     fi
 
     # Verify clean working tree unless --force-dirty or prunable
@@ -195,7 +195,7 @@ while IFS=$'\t' read -r wt_p wt_h wt_b wt_l wt_pr; do
       fi
     fi
 
-    CANDIDATES+=("${wt_p}"$'\t'"${wt_b}"$'\t'"${wt_h}"$'\t'"${wt_pr}")
+    CANDIDATES+=("${wt_p}"$'\t'"${wt_b}"$'\t'"${wt_h}"$'\t'"${wt_pr}"$'\t'"${merged_ok}")
   fi
 done < <(agy_wf_list_worktrees_tsv "$PRIMARY_DIR")
 
@@ -211,7 +211,7 @@ fi
 if [[ "$DRY_RUN" == "true" ]]; then
   PLANNED_JSON="$(
     for row in ${CANDIDATES[@]+"${CANDIDATES[@]}"}; do
-      IFS=$'\t' read -r p b h pr <<<"$row"
+      IFS=$'\t' read -r p b h pr _merged <<<"$row"
       jq -n --arg path "$p" --arg branch "$b" --arg headCommit "$h" --argjson prunable "$pr" \
         '{path: $path, branch: $branch, headCommit: $headCommit, prunable: $prunable}'
     done | jq -s '.'
@@ -241,7 +241,7 @@ REMOVED_PATHS=()
 DELETED_BRANCHES=()
 
 for row in ${CANDIDATES[@]+"${CANDIDATES[@]}"}; do
-  IFS=$'\t' read -r wt_p wt_b _wt_h wt_pr <<<"$row"
+  IFS=$'\t' read -r wt_p wt_b _wt_h wt_pr wt_merged <<<"$row"
   if [[ "$wt_pr" == "true" || ! -d "$wt_p" ]]; then
     agy_wf_log "marking missing/prunable worktree '$wt_p' for git worktree prune..."
   else
@@ -256,13 +256,16 @@ for row in ${CANDIDATES[@]+"${CANDIDATES[@]}"}; do
 
   if [[ "$KEEP_BRANCH" != "true" && -n "$wt_b" && "$wt_b" != "HEAD" ]]; then
     if git -C "$PRIMARY_DIR" show-ref --verify --quiet "refs/heads/${wt_b}"; then
-      agy_wf_log "deleting local worker branch '$wt_b'..."
-      if [[ "$ALLOW_UNMERGED" == "true" ]]; then
+      # Merge ancestry against integration/main (or main) was already verified above;
+      # use `branch -D` so deletion does not fail when $PRIMARY_DIR HEAD is `main`
+      # and the worker's remote tracking ref has already been pruned.
+      if [[ "$wt_merged" == "true" || "$ALLOW_UNMERGED" == "true" ]]; then
+        agy_wf_log "deleting local worker branch '$wt_b'..."
         git -C "$PRIMARY_DIR" branch -D "$wt_b" >&2
+        DELETED_BRANCHES+=("$wt_b")
       else
-        git -C "$PRIMARY_DIR" branch -d "$wt_b" >&2
+        agy_wf_log "keeping unmerged local branch '$wt_b' from prunable worktree (pass --allow-unmerged to force-delete)"
       fi
-      DELETED_BRANCHES+=("$wt_b")
     fi
   fi
 done

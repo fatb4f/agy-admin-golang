@@ -1073,6 +1073,16 @@ func synthCIEvidence() map[string]any {
 					"checkSuite": map[string]any{"commit": map[string]any{"oid": synthHeadCommit}},
 				},
 			},
+			{
+				"headSha": synthHeadCommit,
+				"checkRun": map[string]any{
+					"name":       "weaver-check",
+					"status":     "COMPLETED",
+					"conclusion": "SUCCESS",
+					"isRequired": true,
+					"checkSuite": map[string]any{"commit": map[string]any{"oid": synthHeadCommit}},
+				},
+			},
 		},
 		"graphqlStatusContexts": []map[string]any{
 			{
@@ -1094,6 +1104,7 @@ func synthCIEvidence() map[string]any {
 			"checks": []map[string]any{
 				{"name": "cue-vet", "bucket": "pass", "state": "SUCCESS"},
 				{"name": "go-test", "bucket": "pass", "state": "SUCCESS"},
+				{"name": "weaver-check", "bucket": "pass", "state": "SUCCESS"},
 				{"name": "policy-gate", "bucket": "pass", "state": "SUCCESS"},
 			},
 		},
@@ -1105,7 +1116,7 @@ func synthCIEvidence() map[string]any {
 				"requiresStrictStatusChecks":     true,
 				"requiresApprovingReviews":       true,
 				"requiredApprovingReviewCount":   1,
-				"requiredStatusCheckContexts":    []string{"cue-vet", "go-test"},
+				"requiredStatusCheckContexts":    []string{"cue-vet", "go-test", "weaver-check"},
 				"dismissesStaleReviews":          true,
 				"requiresConversationResolution": true,
 				"requiresLinearHistory":          false,
@@ -1329,6 +1340,7 @@ func TestCIParity(t *testing.T) {
 			checks := []map[string]any{
 				{"name": "cue-vet", "bucket": "pass", "state": "SUCCESS"},
 				{"name": "go-test", "bucket": "pass", "state": "SUCCESS"},
+				{"name": "weaver-check", "bucket": "pass", "state": "SUCCESS"},
 			}
 			item := map[string]any{"bucket": tc.bucket, "state": tc.state}
 			if tc.checkName != "" {

@@ -843,6 +843,16 @@ _sampleMergeEvidence: {
 				checkSuite: {commit: {oid: _sampleHeadCommit}}
 			}
 		},
+		{
+			headSha: _sampleHeadCommit
+			checkRun: {
+				name:       "weaver-check"
+				status:     "COMPLETED"
+				conclusion: "SUCCESS"
+				isRequired: true
+				checkSuite: {commit: {oid: _sampleHeadCommit}}
+			}
+		},
 	]
 	cliChecks: {
 		headSha:  _sampleHeadCommit
@@ -850,6 +860,7 @@ _sampleMergeEvidence: {
 		checks: [
 			{name: "cue-vet", bucket: "pass", state: "SUCCESS"},
 			{name: "go-test", bucket: "pass", state: "SUCCESS"},
+			{name: "weaver-check", bucket: "pass", state: "SUCCESS"},
 		]
 	}
 	branchProtection: {
@@ -860,7 +871,7 @@ _sampleMergeEvidence: {
 			requiresStrictStatusChecks:     true
 			requiresApprovingReviews:       true
 			requiredApprovingReviewCount:   1
-			requiredStatusCheckContexts:    ["cue-vet", "go-test"]
+			requiredStatusCheckContexts:    ["cue-vet", "go-test", "weaver-check"]
 			dismissesStaleReviews:          true
 			requiresConversationResolution: true
 			requiresLinearHistory:          false

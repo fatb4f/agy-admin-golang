@@ -55,7 +55,7 @@ Usage:
   agy-admin policy check [--workspace <dir>]
       Strictly validate a target workspace's policy overlay against embedded CUE v0.18.1 contracts.
 
-  agy-admin guard <seed|topology|workflow|merge|span> [--input <file>] [--policy <file>] [--redaction=true|false]
+  agy-admin guard <tree|seed|topology|workflow|merge|span> [--input <file>] [--policy <file>] [--redaction=true|false]
       Evaluate embedded CUE basic_workflow/telemetry contract gates fail-closed.
 
   agy-admin version
@@ -143,7 +143,7 @@ func runPolicy(args []string) int {
 
 func runGuard(args []string) int {
 	if len(args) == 0 {
-		fmt.Fprintln(os.Stderr, "usage: agy-admin guard <seed|topology|workflow|merge|span> [--input <file>] [--policy <file>]")
+		fmt.Fprintln(os.Stderr, "usage: agy-admin guard <tree|seed|topology|workflow|merge|span> [--input <file>] [--policy <file>]")
 		return 2
 	}
 	sub := args[0]
@@ -178,6 +178,20 @@ func runGuard(args []string) int {
 	}
 
 	switch sub {
+	case "tree":
+		verdict, err := g.ValidateTree(inputBytes, policyBytes)
+		if err != nil {
+			fmt.Fprintf(os.Stderr, "tree gate error: %v\n", err)
+			return 1
+		}
+		if code := writeJSON(os.Stdout, verdict); code != 0 {
+			return code
+		}
+		if !verdict.OK {
+			return 1
+		}
+		return 0
+
 	case "seed":
 		verdict, err := g.AdmitWorktreeSeed(inputBytes, policyBytes)
 		if err != nil {
@@ -247,7 +261,7 @@ func runGuard(args []string) int {
 		return writeJSON(os.Stdout, map[string]any{"ok": true})
 
 	default:
-		fmt.Fprintf(os.Stderr, "unknown guard subcommand %q (expected seed, topology, workflow, merge, or span)\n", sub)
+		fmt.Fprintf(os.Stderr, "unknown guard subcommand %q (expected tree, seed, topology, workflow, merge, or span)\n", sub)
 		return 2
 	}
 }

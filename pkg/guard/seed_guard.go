@@ -9,6 +9,12 @@ import (
 	"cuelang.org/go/cue"
 )
 
+// TreeVerdict matches basic_workflow.#TreeVerdict.
+type TreeVerdict struct {
+	OK         bool     `json:"ok"`
+	Violations []string `json:"violations"`
+}
+
 // SeedAdmissionVerdict matches basic_workflow.#SeedAdmissionVerdict.
 type SeedAdmissionVerdict struct {
 	Admitted   bool     `json:"admitted"`
@@ -191,6 +197,69 @@ func (g *Guard) checkOptionalStageSpansRedaction(root cue.Value, path cue.Path, 
 		}
 	}
 	return nil
+}
+
+// ValidateTree validates treeJSON against basic_workflow.#TreeSnapshot and
+// policyJSON (or basic_workflow.defaultAgyTreePolicy when empty) against
+// basic_workflow.#TreePolicy, then evaluates basic_workflow.validateTree
+// fail-closed.
+func (g *Guard) ValidateTree(treeJSON, policyJSON []byte) (TreeVerdict, error) {
+	bwPkg, err := g.requirePackage("basic_workflow")
+	if err != nil {
+		return TreeVerdict{}, err
+	}
+
+	treeVal, err := g.compileStrictJSONObject(treeJSON, "tree snapshot")
+	if err != nil {
+		return TreeVerdict{}, err
+	}
+	treeSchema := bwPkg.LookupPath(cue.ParsePath("#TreeSnapshot"))
+	if err := treeSchema.Err(); err != nil {
+		return TreeVerdict{}, fmt.Errorf("lookup #TreeSnapshot: %w", err)
+	}
+	if err := treeSchema.Unify(treeVal).Validate(cue.Concrete(true)); err != nil {
+		return TreeVerdict{}, fmt.Errorf("tree snapshot failed contract validation: %w", err)
+	}
+
+	var policyVal cue.Value
+	if len(bytes.TrimSpace(policyJSON)) == 0 {
+		policyVal = bwPkg.LookupPath(cue.ParsePath("defaultAgyTreePolicy"))
+		if err := policyVal.Err(); err != nil {
+			return TreeVerdict{}, fmt.Errorf("lookup defaultAgyTreePolicy: %w", err)
+		}
+	} else {
+		rawPolicy, err := g.compileStrictJSONObject(policyJSON, "tree policy")
+		if err != nil {
+			return TreeVerdict{}, err
+		}
+		policySchema := bwPkg.LookupPath(cue.ParsePath("#TreePolicy"))
+		if err := policySchema.Err(); err != nil {
+			return TreeVerdict{}, fmt.Errorf("lookup #TreePolicy: %w", err)
+		}
+		if err := policySchema.Unify(rawPolicy).Validate(cue.Concrete(true)); err != nil {
+			return TreeVerdict{}, fmt.Errorf("tree policy failed contract validation: %w", err)
+		}
+		policyVal = rawPolicy
+	}
+
+	harness := g.ctx.CompileString(`@experiment(functions)
+snap: _
+policy: _
+result: validateTree(snap, policy)
+`, cue.Scope(bwPkg))
+	if err := harness.Err(); err != nil {
+		return TreeVerdict{}, fmt.Errorf("compile validateTree harness: %w", err)
+	}
+	res := harness.
+		FillPath(cue.ParsePath("snap"), treeVal).
+		FillPath(cue.ParsePath("policy"), policyVal).
+		LookupPath(cue.ParsePath("result"))
+
+	var verdict TreeVerdict
+	if err := decodeStrictVerdict(res, &verdict, "validateTree"); err != nil {
+		return TreeVerdict{}, err
+	}
+	return verdict, nil
 }
 
 // AdmitWorktreeSeed validates seedJSON against basic_workflow.#SyntheticHeadSeed
