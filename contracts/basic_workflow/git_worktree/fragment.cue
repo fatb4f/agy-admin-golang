@@ -114,6 +114,7 @@ validateTree: #ValidateTreeFn & (func(snap: #TreeSnapshot, policy: #TreePolicy) 
 
 defaultAgyTreePolicy: #TreePolicy & {
 	allowedRoots: [
+		".github",
 		"agents",
 		"assets",
 		"cmd",
@@ -417,6 +418,7 @@ _validTreeCheck: validateTree({
 	ref:       "refs/heads/main"
 	commitOID: _sampleTreeCommit
 	entries: [
+		{path: ".github/workflows/ci.yml", kind: "file", mode: "0644"},
 		{path: ".envrc", kind: "file", mode: "0644"},
 		{path: ".gitattributes", kind: "file", mode: "0644"},
 		{path: "agents.md", kind: "file", mode: "0644"},
