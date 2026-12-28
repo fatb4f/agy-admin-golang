@@ -100,6 +100,7 @@ jobs:
           go build -o "$BIN" ./cmd/agy-admin
           "$BIN" version
           "$BIN" policy check --workspace .
+          cue export ./contracts/basic_workflow -e _sampleEnvelope.worktree.seed.treeSnapshot --out json | "$BIN" guard tree
           cue export ./contracts/basic_workflow -e _sampleEnvelope.worktree.seed --out json | "$BIN" guard seed
           cue export ./contracts/basic_workflow -e _sampleEnvelope --out json | "$BIN" guard workflow
           cue export ./contracts/basic_workflow -e _sampleMergeEvidence --out json | "$BIN" guard merge

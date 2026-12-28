@@ -19,6 +19,9 @@ Subcommands:
   snapshot-topology  [--repo-dir <dir>] [--integration-branch <name>] [--repo-url <url>]
                      Emit a basic_workflow.#WorktreeTopologySnapshot JSON from `git worktree list --porcelain`.
 
+  tree               [--repo-dir <dir>] [--ref <ref>] [--commit <oid>] [--repo-url <url>] [--policy <file>]
+                     Build #TreeSnapshot JSON and evaluate via `agy-admin guard tree`.
+
   topology           [--repo-dir <dir>] [--integration-branch <name>] [--repo-url <url>] [--policy <file>]
                      Build live topology snapshot and evaluate via `agy-admin guard topology`.
 
@@ -101,6 +104,42 @@ case "$SUBCMD" in
     PRIMARY_DIR="$(agy_wf_resolve_primary_worktree "$REPO_DIR")"
     REPO_URL="$(agy_wf_detect_repo_url "$PRIMARY_DIR" "$REPO_URL_OVERRIDE")"
     agy_wf_build_topology_snapshot "$PRIMARY_DIR" "$REPO_URL" "$INTEGRATION_BRANCH"
+    ;;
+
+  tree)
+    REPO_DIR="."
+    REF=""
+    COMMIT=""
+    REPO_URL_OVERRIDE=""
+    POLICY_PATH=""
+    while [[ $# -gt 0 ]]; do
+      case "$1" in
+        --repo-dir) REPO_DIR="$2"; shift 2 ;;
+        --ref) REF="$2"; shift 2 ;;
+        --commit) COMMIT="$2"; shift 2 ;;
+        --repo-url) REPO_URL_OVERRIDE="$2"; shift 2 ;;
+        --policy) POLICY_PATH="$2"; shift 2 ;;
+        -h|--help) usage; exit 0 ;;
+        *) agy_wf_die "unknown argument: $1" ;;
+      esac
+    done
+    WT_ROOT="$(agy_wf_resolve_repo_root "$REPO_DIR")"
+    REPO_URL="$(agy_wf_detect_repo_url "$WT_ROOT" "$REPO_URL_OVERRIDE")"
+    if [[ -z "$REF" ]]; then
+      REF="$(git -C "$WT_ROOT" symbolic-ref --quiet HEAD 2>/dev/null || printf 'refs/heads/main')"
+    fi
+    if [[ -n "$COMMIT" ]]; then
+      COMMIT_OID="$(agy_wf_resolve_ref_oid "$WT_ROOT" "$COMMIT")"
+      TREE_JSON="$(agy_wf_build_tree_snapshot_from_commit "$WT_ROOT" "$REPO_URL" "$REF" "$COMMIT_OID")"
+    else
+      COMMIT_OID="$(git -C "$WT_ROOT" rev-parse HEAD)"
+      TREE_JSON="$(agy_wf_build_tree_snapshot_from_worktree "$WT_ROOT" "$REPO_URL" "$REF" "$COMMIT_OID")"
+    fi
+    TREE_ARGS=()
+    if [[ -n "$POLICY_PATH" ]]; then
+      TREE_ARGS+=(--policy "$POLICY_PATH")
+    fi
+    printf '%s\n' "$TREE_JSON" | agy_wf_run_guard_stdin tree ${TREE_ARGS[@]+"${TREE_ARGS[@]}"}
     ;;
 
   topology)
@@ -193,7 +232,12 @@ case "$SUBCMD" in
     fi
     agy_wf_validate_sha256 "$PROMPT_DIGEST" "prompt-digest"
     if [[ -d "$WORKTREE_PATH" ]]; then
-      TREE_JSON="$(agy_wf_build_tree_snapshot_from_worktree "$WORKTREE_PATH" "$REPO_URL" "$BASE_REF" "$BASE_COMMIT")"
+      WT_HEAD="$(git -C "$WORKTREE_PATH" rev-parse HEAD 2>/dev/null || true)"
+      if [[ "$WT_HEAD" == "$BASE_COMMIT" ]]; then
+        TREE_JSON="$(agy_wf_build_tree_snapshot_from_worktree "$WORKTREE_PATH" "$REPO_URL" "$BASE_REF" "$BASE_COMMIT")"
+      else
+        TREE_JSON="$(agy_wf_build_tree_snapshot_from_commit "$WT_ROOT" "$REPO_URL" "$BASE_REF" "$BASE_COMMIT")"
+      fi
     else
       TREE_JSON="$(agy_wf_build_tree_snapshot_from_commit "$WT_ROOT" "$REPO_URL" "$BASE_REF" "$BASE_COMMIT")"
     fi
@@ -223,6 +267,6 @@ case "$SUBCMD" in
     ;;
 
   *)
-    agy_wf_die "unknown subcommand '$SUBCMD' (expected snapshot-tree, snapshot-topology, topology, seed, workflow, merge, or span)"
+    agy_wf_die "unknown subcommand '$SUBCMD' (expected snapshot-tree, snapshot-topology, tree, topology, seed, workflow, merge, or span)"
     ;;
 esac

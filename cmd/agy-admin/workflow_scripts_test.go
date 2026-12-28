@@ -574,6 +574,12 @@ exit 1
 			t.Fatalf("write workflow envelope: %v", err)
 		}
 
+		// Simulate real GitHub post-PR-merge state: delete remote worker branch and prune
+		// origin tracking refs BEFORE cleanup so `git -C $PRIMARY_DIR branch -d` cannot rely
+		// on `@{upstream}` (regression test for bug where primary HEAD is `main`, not `integration/main`).
+		runGit(t, primaryDir, "push", "origin", "--delete", "feat/sub-issue-42")
+		runGit(t, primaryDir, "fetch", "--prune", "origin")
+
 		// Execute immediate post-merge cleanup + guard topology + guard workflow.
 		cleanOut, cleanErr, err := runScript(t, primaryDir, baseEnv, cleanupScript,
 			"--repo-dir", primaryDir,
@@ -610,6 +616,41 @@ exit 1
 			t.Fatalf("expected removed worker worktree %s to be deleted from disk", workerWTPath)
 		}
 
+		// Regression test: `--sync` on an integration/main worktree that is ahead of `main`
+		// (`headCommit != baseCommit`) must keep #SyntheticHeadSeed.treeSnapshot pinned to
+		// `baseCommit` (without worker-only files) and separately validate live HEAD via `guard tree`.
+		syncedSeedFile := filepath.Join(tmpDir, "integration-synced-seed.json")
+		syncAdvOut, syncAdvErr, err := runScript(t, primaryDir, baseEnv, seedIntScript,
+			"--repo-dir", primaryDir,
+			"--sync",
+			"--verify-topology",
+			"--out-seed", syncedSeedFile,
+		)
+		if err != nil {
+			t.Fatalf("seed_integration --sync (ahead of main) failed: %v\nstderr=%s\nstdout=%s", err, syncAdvErr, syncAdvOut)
+		}
+		var syncAdvRes struct {
+			Action          string `json:"action"`
+			BaseCommit      string `json:"baseCommit"`
+			HeadCommit      string `json:"headCommit"`
+			SeedVerdict     struct{ Admitted bool `json:"admitted"` } `json:"seedVerdict"`
+			HeadTreeVerdict struct{ OK bool `json:"ok"` }             `json:"headTreeVerdict"`
+			TopologyVerdict struct{ OK bool `json:"ok"` }             `json:"topologyVerdict"`
+		}
+		if err := json.Unmarshal([]byte(syncAdvOut), &syncAdvRes); err != nil {
+			t.Fatalf("unmarshal syncAdvRes: %v\n%s", err, syncAdvOut)
+		}
+		if syncAdvRes.Action != "synced-noop" || syncAdvRes.BaseCommit != mainHead || syncAdvRes.HeadCommit != advancedIntHead || !syncAdvRes.SeedVerdict.Admitted || !syncAdvRes.HeadTreeVerdict.OK || !syncAdvRes.TopologyVerdict.OK {
+			t.Fatalf("unexpected --sync (ahead of main) result: %+v", syncAdvRes)
+		}
+		syncedSeedBytes, err := os.ReadFile(syncedSeedFile)
+		if err != nil {
+			t.Fatalf("read syncedSeedFile: %v", err)
+		}
+		if strings.Contains(string(syncedSeedBytes), "scripts/sub42.sh") {
+			t.Fatalf("expected baseCommit treeSnapshot in synced seed to exclude post-merge file scripts/sub42.sh")
+		}
+
 		// 8. Next worker seeded from ADVANCED integration/main HEAD (strictly != mainHead).
 		w2Out, w2Err, err := runScript(t, primaryDir, baseEnv, createWorkerScript,
 			"--repo-dir", primaryDir,
@@ -634,12 +675,29 @@ exit 1
 			t.Fatalf("expected test worker based on advanced integration/main HEAD (%s), got %+v", advancedIntHead, w2Res)
 		}
 
-		// Add an unmerged commit in worker 2 and confirm cleanup rejects without --allow-unmerged.
+		// Add an unmerged commit in worker 2 (never pushed to origin), verify cleanup rejects without --allow-unmerged.
 		if err := os.WriteFile(filepath.Join(w2Res.WorktreePath, "scripts", "sub43.sh"), []byte("#!/usr/bin/env bash\necho 43\n"), 0o755); err != nil {
 			t.Fatalf("write sub43.sh: %v", err)
 		}
 		runGit(t, w2Res.WorktreePath, "add", "scripts/sub43.sh")
 		runGit(t, w2Res.WorktreePath, "commit", "-m", "test: unmerged work")
+
+		// Verify `workflow_verify.sh tree` and `workflow_verify.sh seed` on a diverged worker worktree.
+		if out, stderr, err := runScript(t, primaryDir, baseEnv, verifyScript,
+			"tree",
+			"--repo-dir", w2Res.WorktreePath,
+		); err != nil {
+			t.Fatalf("workflow_verify.sh tree failed on diverged worker: %v\nstderr=%s\nout=%s", err, stderr, out)
+		}
+		if out, stderr, err := runScript(t, primaryDir, baseEnv, verifyScript,
+			"seed",
+			"--repo-dir", primaryDir,
+			"--role", "test",
+			"--branch", "test/sub-issue-43",
+			"--worktree-path", w2Res.WorktreePath,
+		); err != nil {
+			t.Fatalf("workflow_verify.sh seed failed on diverged worker: %v\nstderr=%s\nout=%s", err, stderr, out)
+		}
 
 		if _, _, err := runScript(t, primaryDir, baseEnv, cleanupScript,
 			"--repo-dir", primaryDir,
@@ -647,13 +705,89 @@ exit 1
 		); err == nil {
 			t.Fatalf("expected cleanup of unmerged worker without --allow-unmerged to fail closed")
 		}
+
+		// Regression test: `--reuse-branch` on an existing unattached worker branch with commits
+		// (`headCommit != baseCommit`) must keep seed treeSnapshot honest to `baseCommit` and
+		// validate the branch HEAD via `agy-admin guard tree`.
 		if out, stderr, err := runScript(t, primaryDir, baseEnv, cleanupScript,
 			"--repo-dir", primaryDir,
 			"--branch", "test/sub-issue-43",
 			"--allow-unmerged",
+			"--keep-branch",
 		); err != nil {
-			t.Fatalf("expected explicit --allow-unmerged cleanup to succeed: %v\nstderr=%s\nout=%s", err, stderr, out)
+			t.Fatalf("cleanup --allow-unmerged --keep-branch failed: %v\nstderr=%s\nout=%s", err, stderr, out)
 		}
+		reusedSeedFile := filepath.Join(tmpDir, "reused-worker-seed.json")
+		reuseOut, reuseErr, err := runScript(t, primaryDir, baseEnv, createWorkerScript,
+			"--repo-dir", primaryDir,
+			"--branch", "test/sub-issue-43",
+			"--sub-issue", "43",
+			"--parent-issue", "5",
+			"--reuse-branch",
+			"--verify-topology",
+			"--out-seed", reusedSeedFile,
+		)
+		if err != nil {
+			t.Fatalf("create_worker --reuse-branch failed: %v\nstderr=%s\nstdout=%s", err, reuseErr, reuseOut)
+		}
+		var reuseRes struct {
+			BaseCommit      string `json:"baseCommit"`
+			HeadCommit      string `json:"headCommit"`
+			WorktreePath    string `json:"worktreePath"`
+			SeedVerdict     struct{ Admitted bool `json:"admitted"` } `json:"seedVerdict"`
+			HeadTreeVerdict struct{ OK bool `json:"ok"` }             `json:"headTreeVerdict"`
+			TopologyVerdict struct{ OK bool `json:"ok"` }             `json:"topologyVerdict"`
+		}
+		if err := json.Unmarshal([]byte(reuseOut), &reuseRes); err != nil {
+			t.Fatalf("unmarshal reuseRes: %v\n%s", err, reuseOut)
+		}
+		if reuseRes.BaseCommit != advancedIntHead || reuseRes.HeadCommit == advancedIntHead || !reuseRes.SeedVerdict.Admitted || !reuseRes.HeadTreeVerdict.OK || !reuseRes.TopologyVerdict.OK {
+			t.Fatalf("unexpected --reuse-branch result: %+v", reuseRes)
+		}
+		reusedSeedBytes, err := os.ReadFile(reusedSeedFile)
+		if err != nil {
+			t.Fatalf("read reusedSeedFile: %v", err)
+		}
+		if strings.Contains(string(reusedSeedBytes), "scripts/sub43.sh") {
+			t.Fatalf("expected baseCommit treeSnapshot in reused worker seed to exclude branch-only file scripts/sub43.sh")
+		}
+
+		// Regression test: local-only merged worker branch (NEVER pushed, zero upstream tracking ref)
+		// merged into integration/main must be cleaned up cleanly without aborting `git branch -d`.
+		runGit(t, intWTPath, "merge", "--no-ff", "--no-edit", "test/sub-issue-43")
+		if out, stderr, err := runScript(t, primaryDir, baseEnv, cleanupScript,
+			"--repo-dir", primaryDir,
+			"--branch", "test/sub-issue-43",
+		); err != nil {
+			t.Fatalf("cleanup of local-only merged worker branch failed: %v\nstderr=%s\nout=%s", err, stderr, out)
+		}
+
+		// Regression test: `--reuse-branch` containing a disallowed root must fail closed via `guard tree`.
+		badBranchWT := filepath.Join(tmpDir, "temp-bad-wt")
+		runGit(t, primaryDir, "worktree", "add", "-b", "fix/bad-reused-root", badBranchWT, advancedIntHead)
+		if err := os.MkdirAll(filepath.Join(badBranchWT, "scratch"), 0o755); err != nil {
+			t.Fatalf("mkdir scratch: %v", err)
+		}
+		if err := os.WriteFile(filepath.Join(badBranchWT, "scratch", "bad.txt"), []byte("disallowed\n"), 0o644); err != nil {
+			t.Fatalf("write scratch/bad.txt: %v", err)
+		}
+		runGit(t, badBranchWT, "add", "scratch/bad.txt")
+		runGit(t, badBranchWT, "commit", "-m", "chore: disallowed root")
+		runGit(t, primaryDir, "worktree", "remove", badBranchWT)
+		if _, _, err := runScript(t, primaryDir, baseEnv, createWorkerScript,
+			"--repo-dir", primaryDir,
+			"--branch", "fix/bad-reused-root",
+			"--sub-issue", "44",
+			"--parent-issue", "5",
+			"--reuse-branch",
+		); err == nil {
+			t.Fatalf("expected --reuse-branch with disallowed root to fail closed via guard tree")
+		}
+		// Clean up the rejected worktree/branch before continuing.
+		badCreatedPath := filepath.Join(wtRoot, "example-repo", "fix-bad-reused-root")
+		_ = exec.Command("git", "-C", primaryDir, "worktree", "remove", "--force", badCreatedPath).Run()
+		_ = exec.Command("git", "-C", primaryDir, "branch", "-D", "fix/bad-reused-root").Run()
+		_ = exec.Command("git", "-C", primaryDir, "worktree", "prune").Run()
 
 		// 9. Stage 6 integration PR (integration/main -> main, Closes #5, default --draft).
 		intPROut, intPRErr, err := runScript(t, intWTPath, baseEnv, openPRScript,
