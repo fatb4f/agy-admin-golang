@@ -31,7 +31,27 @@ package otel_semconv
 
 	"agy.surface": "agy.surface"
 
+	"agy.workflow.head_commit": "agy.workflow.head_commit"
+
+	"agy.workflow.issue_number": "agy.workflow.issue_number"
+
+	"agy.workflow.merge_decision": "agy.workflow.merge_decision"
+
+	"agy.workflow.milestone_number": "agy.workflow.milestone_number"
+
+	"agy.workflow.parent_issue_number": "agy.workflow.parent_issue_number"
+
+	"agy.workflow.pr_number": "agy.workflow.pr_number"
+
+	"agy.workflow.pruned_worktree_count": "agy.workflow.pruned_worktree_count"
+
+	"agy.workflow.run_id": "agy.workflow.run_id"
+
+	"agy.workflow.stage": "agy.workflow.stage"
+
 	"agy.worktree.base_commit": "agy.worktree.base_commit"
+
+	"agy.worktree.base_ref_name": "agy.worktree.base_ref_name"
 
 	"agy.worktree.branch": "agy.worktree.branch"
 
@@ -2211,7 +2231,27 @@ package otel_semconv
 
 	"agy.surface"?: "cli" | "desktop"
 
+	"agy.workflow.head_commit"?: string
+
+	"agy.workflow.issue_number"?: int
+
+	"agy.workflow.merge_decision"?: "ALLOW_MERGE" | "HOLD" | "REJECT"
+
+	"agy.workflow.milestone_number"?: int
+
+	"agy.workflow.parent_issue_number"?: int
+
+	"agy.workflow.pr_number"?: int
+
+	"agy.workflow.pruned_worktree_count"?: int
+
+	"agy.workflow.run_id"?: string
+
+	"agy.workflow.stage"?: "conversation" | "milestone" | "parent_issue" | "sub_issue" | "worktree" | "pull_request" | "ci_checks" | "cleanup"
+
 	"agy.worktree.base_commit"?: string
+
+	"agy.worktree.base_ref_name"?: string
 
 	"agy.worktree.branch"?: string
 
@@ -4397,6 +4437,142 @@ package otel_semconv
 		}
 	}
 
+	"agy.workflow.ci_checks": {
+		spanName: string
+		attributes: #AttributeValue & {
+
+			"agy.conversation.id": string
+
+			"agy.surface": "cli" | "desktop"
+
+			"agy.workflow.head_commit": string
+
+			"agy.workflow.merge_decision": "ALLOW_MERGE" | "HOLD" | "REJECT"
+
+			"agy.workflow.stage": "conversation" | "milestone" | "parent_issue" | "sub_issue" | "worktree" | "pull_request" | "ci_checks" | "cleanup"
+
+		}
+	}
+
+	"agy.workflow.cleanup": {
+		spanName: string
+		attributes: #AttributeValue & {
+
+			"agy.conversation.id": string
+
+			"agy.surface": "cli" | "desktop"
+
+			"agy.workflow.pruned_worktree_count": int
+
+			"agy.workflow.stage": "conversation" | "milestone" | "parent_issue" | "sub_issue" | "worktree" | "pull_request" | "ci_checks" | "cleanup"
+
+		}
+	}
+
+	"agy.workflow.conversation": {
+		spanName: string
+		attributes: #AttributeValue & {
+
+			"agy.conversation.id": string
+
+			"agy.conversation.prompt_digest": string
+
+			"agy.surface": "cli" | "desktop"
+
+			"agy.workflow.stage": "conversation" | "milestone" | "parent_issue" | "sub_issue" | "worktree" | "pull_request" | "ci_checks" | "cleanup"
+
+		}
+	}
+
+	"agy.workflow.milestone": {
+		spanName: string
+		attributes: #AttributeValue & {
+
+			"agy.conversation.id": string
+
+			"agy.surface": "cli" | "desktop"
+
+			"agy.workflow.milestone_number": int
+
+			"agy.workflow.stage": "conversation" | "milestone" | "parent_issue" | "sub_issue" | "worktree" | "pull_request" | "ci_checks" | "cleanup"
+
+		}
+	}
+
+	"agy.workflow.parent_issue": {
+		spanName: string
+		attributes: #AttributeValue & {
+
+			"agy.conversation.id": string
+
+			"agy.surface": "cli" | "desktop"
+
+			"agy.workflow.issue_number": int
+
+			"agy.workflow.milestone_number": int
+
+			"agy.workflow.stage": "conversation" | "milestone" | "parent_issue" | "sub_issue" | "worktree" | "pull_request" | "ci_checks" | "cleanup"
+
+		}
+	}
+
+	"agy.workflow.pull_request": {
+		spanName: string
+		attributes: #AttributeValue & {
+
+			"agy.conversation.id": string
+
+			"agy.surface": "cli" | "desktop"
+
+			"agy.workflow.head_commit": string
+
+			"agy.workflow.pr_number": int
+
+			"agy.workflow.stage": "conversation" | "milestone" | "parent_issue" | "sub_issue" | "worktree" | "pull_request" | "ci_checks" | "cleanup"
+
+		}
+	}
+
+	"agy.workflow.sub_issue": {
+		spanName: string
+		attributes: #AttributeValue & {
+
+			"agy.conversation.id": string
+
+			"agy.surface": "cli" | "desktop"
+
+			"agy.workflow.issue_number": int
+
+			"agy.workflow.parent_issue_number": int
+
+			"agy.workflow.stage": "conversation" | "milestone" | "parent_issue" | "sub_issue" | "worktree" | "pull_request" | "ci_checks" | "cleanup"
+
+		}
+	}
+
+	"agy.workflow.worktree": {
+		spanName: string
+		attributes: #AttributeValue & {
+
+			"agy.conversation.id": string
+
+			"agy.surface": "cli" | "desktop"
+
+			"agy.workflow.stage": "conversation" | "milestone" | "parent_issue" | "sub_issue" | "worktree" | "pull_request" | "ci_checks" | "cleanup"
+
+			"agy.worktree.base_commit": string
+
+			"agy.worktree.branch": string
+
+			"agy.worktree.locked": bool
+
+			"agy.worktree.role": "integration" | "feature" | "test" | "seed"
+
+			"agy.worktree.seed_id": string
+
+		}
+	}
+
 	"agy.worktree.seed": {
 		spanName: string
 		attributes: #AttributeValue & {
@@ -4843,4 +5019,34 @@ package otel_semconv
 		}
 	}
 
+}
+
+// Derived workflow stages and per-stage span contracts (`agy.workflow.stage` + `agy.workflow.*`)
+#WorkflowStage: "conversation" | "milestone" | "parent_issue" | "sub_issue" | "worktree" | "pull_request" | "ci_checks" | "cleanup"
+
+#WorkflowStageSpan: {
+	"conversation": #SpanSpec."agy.workflow.conversation" & {
+		attributes: "agy.workflow.stage": "conversation"
+	}
+	"milestone": #SpanSpec."agy.workflow.milestone" & {
+		attributes: "agy.workflow.stage": "milestone"
+	}
+	"parent_issue": #SpanSpec."agy.workflow.parent_issue" & {
+		attributes: "agy.workflow.stage": "parent_issue"
+	}
+	"sub_issue": #SpanSpec."agy.workflow.sub_issue" & {
+		attributes: "agy.workflow.stage": "sub_issue"
+	}
+	"worktree": #SpanSpec."agy.workflow.worktree" & {
+		attributes: "agy.workflow.stage": "worktree"
+	}
+	"pull_request": #SpanSpec."agy.workflow.pull_request" & {
+		attributes: "agy.workflow.stage": "pull_request"
+	}
+	"ci_checks": #SpanSpec."agy.workflow.ci_checks" & {
+		attributes: "agy.workflow.stage": "ci_checks"
+	}
+	"cleanup": #SpanSpec."agy.workflow.cleanup" & {
+		attributes: "agy.workflow.stage": "cleanup"
+	}
 }

@@ -1,0 +1,182 @@
+name: CI
+
+on:
+  push:
+    branches:
+      - main
+      - "integration/**"
+  pull_request:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: ci-${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: ${{ github.ref != 'refs/heads/main' && github.ref != 'refs/heads/integration/main' }}
+
+env:
+  CUE_VERSION: v0.18.1
+  WEAVER_VERSION: v0.30.0
+
+jobs:
+  cue-vet:
+    name: cue-vet
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Set up Go
+        uses: actions/setup-go@v5
+        with:
+          go-version-file: go.mod
+          cache: true
+
+      - name: Install CUE ${{ env.CUE_VERSION }}
+        run: |
+          go install "cuelang.org/go/cmd/cue@${CUE_VERSION}"
+          echo "$(go env GOPATH)/bin" >> "$GITHUB_PATH"
+
+      - name: Verify CUE formatting and vet all contract packages
+        run: |
+          cue version
+          cue fmt --check ./integrity.cue ./contracts/... ./cue.mod/gen/otel_semconv/semconv_gen.cue ./cue.mod/gen/github_api/...
+          cue vet -c ./...
+          cue vet -c github.com/agy-admin/agy-admin-go/cue.mod/gen/github_api/rest
+          cue vet -c github.com/agy-admin/agy-admin-go/cue.mod/gen/github_api/graphql
+          cue vet -c github.com/agy-admin/agy-admin-go/cue.mod/gen/github_api/gh_cli
+
+      - name: Audit schema-delimited import boundaries
+        run: |
+          ! grep -n -E '^\s*([a-zA-Z0-9_]+ )?"github\.com/agy-admin/agy-admin-go/contracts/basic_workflow/' contracts/basic_workflow/*/fragment.cue
+          ! grep -n 'cue\.mod/gen/' contracts/basic_workflow/main.cue
+
+      - name: Verify derived registry sync views
+        run: |
+          cue eval ./contracts -e allGoSubPackages --out json | jq -e 'length > 0' >/dev/null
+          cue eval ./contracts -e allJsonSchemas --out json | jq -e 'length > 0' >/dev/null
+          cue eval ./contracts -e allWeaverUpstreams --out json | jq -e 'length > 0' >/dev/null
+
+      - name: Verify projected Antigravity plugin manifests and layout
+        run: |
+          cue export ./contracts/agy -e pluginManifest --out json | diff -u plugin.json -
+          cue export ./contracts/agy -e pluginHooks --out json | diff -u hooks.json -
+          test -f assets/logo.svg
+          test -f agents/agy-admin.md
+          test -f rules/AGENTS.md
+          test -f skills/agy-admin-gates/SKILL.md
+          test -f skills/agy-admin-policy/SKILL.md
+          test -x scripts/agy-admin.sh
+          test -x scripts/agy-admin-hook.sh
+          if command -v agy >/dev/null 2>&1; then
+            agy plugin validate --strict .
+          fi
+
+  go-test:
+    name: go-test
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Set up Go
+        uses: actions/setup-go@v5
+        with:
+          go-version-file: go.mod
+          cache: true
+
+      - name: Install CUE ${{ env.CUE_VERSION }}
+        run: |
+          go install "cuelang.org/go/cmd/cue@${CUE_VERSION}"
+          echo "$(go env GOPATH)/bin" >> "$GITHUB_PATH"
+
+      - name: Run Go runtime guard, hookguard, CLI, and parity tests
+        run: go test -v ./...
+
+      - name: Run staged synthetic agy-admin CLI contract gates
+        run: |
+          BIN="${RUNNER_TEMP}/agy-admin"
+          go build -o "$BIN" ./cmd/agy-admin
+          "$BIN" version
+          "$BIN" policy check --workspace .
+          cue export ./contracts/basic_workflow -e _sampleEnvelope.worktree.seed --out json | "$BIN" guard seed
+          cue export ./contracts/basic_workflow -e _sampleEnvelope --out json | "$BIN" guard workflow
+          cue export ./contracts/basic_workflow -e _sampleMergeEvidence --out json | "$BIN" guard merge
+          cat <<'EOF' | "$BIN" guard topology
+          {
+            "repository": "https://github.com/fatb4f/agy-admin-golang.git",
+            "integrationBranch": "integration/main",
+            "worktrees": [
+              {
+                "path": "/srv/repos/agy-admin-golang",
+                "role": "main",
+                "branch": "main",
+                "headCommit": "1111111111111111111111111111111111111111",
+                "locked": false,
+                "clean": true
+              },
+              {
+                "path": "/home/dev/src/worktrees/agy-admin-golang/integration-main",
+                "role": "integration",
+                "branch": "integration/main",
+                "headCommit": "2222222222222222222222222222222222222222",
+                "locked": true,
+                "clean": true
+              }
+            ]
+          }
+          EOF
+          printf '{"gen_ai.operation.name":"execute_tool","gen_ai.tool.name":"git_status"}\n' | "$BIN" guard span --redaction=true
+          if printf '{"gen_ai.operation.name":"execute_tool","gen_ai.prompt":"secret"}\n' | "$BIN" guard span --redaction=true; then
+            echo "ERROR: redaction-leak span unexpectedly passed" >&2
+            exit 1
+          fi
+
+  weaver-check:
+    name: weaver-check
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Set up Go
+        uses: actions/setup-go@v5
+        with:
+          go-version-file: go.mod
+          cache: true
+
+      - name: Install CUE ${{ env.CUE_VERSION }}
+        run: |
+          go install "cuelang.org/go/cmd/cue@${CUE_VERSION}"
+          echo "$(go env GOPATH)/bin" >> "$GITHUB_PATH"
+
+      - name: Install Rust nightly for RFC 3502 cargo -Zscript bridge
+        run: rustup toolchain install nightly --profile minimal
+
+      - name: Download and verify OpenTelemetry Weaver ${{ env.WEAVER_VERSION }}
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          mkdir -p "${RUNNER_TEMP}/weaver/bin"
+          gh release download "${WEAVER_VERSION}" \
+            -R open-telemetry/weaver \
+            -p 'weaver-x86_64-unknown-linux-gnu.tar.xz' \
+            -p 'weaver-x86_64-unknown-linux-gnu.tar.xz.sha256' \
+            -D "${RUNNER_TEMP}/weaver"
+          expected="$(awk '{print $1}' "${RUNNER_TEMP}/weaver/weaver-x86_64-unknown-linux-gnu.tar.xz.sha256")"
+          actual="$(sha256sum "${RUNNER_TEMP}/weaver/weaver-x86_64-unknown-linux-gnu.tar.xz" | awk '{print $1}')"
+          test "$expected" = "$actual"
+          tar -xJf "${RUNNER_TEMP}/weaver/weaver-x86_64-unknown-linux-gnu.tar.xz" -C "${RUNNER_TEMP}/weaver"
+          weaver_path="$(find "${RUNNER_TEMP}/weaver" -name weaver -type f -executable | head -n 1)"
+          cp "$weaver_path" "${RUNNER_TEMP}/weaver/bin/weaver"
+          echo "${RUNNER_TEMP}/weaver/bin" >> "$GITHUB_PATH"
+
+      - name: Run Weaver V2 Rego check, package, and CUE codegen drift check
+        run: |
+          weaver --version
+          cue export ./contracts/common -e defaultBridgeRequest --out json \
+            | cargo +nightly -Zscript scripts/weaver_resolve_and_check.rs
+          cue fmt ./cue.mod/gen/otel_semconv/semconv_gen.cue
+          rm -rf semconv/dist
+          git diff --exit-code -- cue.mod/gen/otel_semconv/semconv_gen.cue

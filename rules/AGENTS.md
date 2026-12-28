@@ -23,4 +23,4 @@ When the `agy-admin` plugin is active, follow these invariants across every work
 
 ## 4. Telemetry & Redaction Gate
 - Never emit or export unredacted GenAI payload attributes (`gen_ai.prompt`, `gen_ai.completion`, `gen_ai.tool.call.arguments`) on OTel spans when redaction is enabled.
-- Run fail-closed contract gates (`agy-admin-gates` skill) before admitting worktree seeds, implementation envelopes, or CI merge readiness transitions.
+- Run fail-closed contract gates (`agy-admin-gates` skill, backed by `contracts/basic_workflow` and its `conversation`, `planning`, `git_worktree`, `pull_request`, `ci_checks`, and `telemetry` fragments) before admitting worktree seeds (`guard seed`), verifying worktree topology hygiene (`guard topology`), validating basic workflow envelopes (`guard workflow`), or approving CI merge readiness transitions (`guard merge`).

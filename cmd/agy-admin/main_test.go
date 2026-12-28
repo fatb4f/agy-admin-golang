@@ -92,6 +92,241 @@ func TestCLIVersionPolicyGuardAndHookScript(t *testing.T) {
 		}
 	})
 
+	t.Run("guard_topology_valid_and_rejected", func(t *testing.T) {
+		const commit = "1111111111111111111111111111111111111111"
+		validTopo := map[string]any{
+			"repository":        "https://github.com/example-org/example-repo.git",
+			"integrationBranch": "integration/main",
+			"worktrees": []map[string]any{
+				{
+					"path":       "/srv/repos/example-repo",
+					"role":       "main",
+					"branch":     "main",
+					"headCommit": commit,
+					"locked":     false,
+					"clean":      true,
+				},
+				{
+					"path":       "/home/dev/src/worktrees/example-repo/integration-main",
+					"role":       "integration",
+					"branch":     "integration/main",
+					"headCommit": commit,
+					"locked":     true,
+					"clean":      true,
+				},
+			},
+		}
+		rawValid, _ := json.Marshal(validTopo)
+		okCmd := exec.Command(bin, "guard", "topology")
+		okCmd.Stdin = bytes.NewReader(rawValid)
+		out, err := okCmd.CombinedOutput()
+		if err != nil {
+			t.Fatalf("expected valid topology to pass, got err=%v out=%s", err, string(out))
+		}
+		var verdict struct {
+			OK         bool     `json:"ok"`
+			Violations []string `json:"violations"`
+		}
+		if err := json.Unmarshal(out, &verdict); err != nil || !verdict.OK || len(verdict.Violations) != 0 {
+			t.Fatalf("unexpected valid topology verdict: %s", string(out))
+		}
+
+		badTopo := map[string]any{
+			"repository":        "https://github.com/example-org/example-repo.git",
+			"integrationBranch": "integration/main",
+			"worktrees": []map[string]any{
+				{
+					"path":       "/srv/repos/example-repo",
+					"role":       "main",
+					"branch":     "main",
+					"headCommit": commit,
+					"locked":     false,
+					"clean":      true,
+				},
+				{
+					"path":       "/home/dev/src/worktrees/example-repo/integration-main",
+					"role":       "integration",
+					"branch":     "integration/main",
+					"headCommit": commit,
+					"locked":     true,
+					"clean":      true,
+				},
+				{
+					"path":                  "/home/dev/src/worktrees/example-repo/feat-merged",
+					"role":                  "feature",
+					"branch":                "feat/merged",
+					"headCommit":            commit,
+					"locked":                false,
+					"clean":                 true,
+					"mergedIntoIntegration": true,
+				},
+			},
+		}
+		rawBad, _ := json.Marshal(badTopo)
+		badCmd := exec.Command(bin, "guard", "topology")
+		badCmd.Stdin = bytes.NewReader(rawBad)
+		badOut, err := badCmd.Output()
+		if err == nil {
+			t.Fatalf("expected unpruned merged worker topology to exit non-zero")
+		}
+		var badVerdict struct {
+			OK         bool     `json:"ok"`
+			Violations []string `json:"violations"`
+		}
+		if err := json.Unmarshal(badOut, &badVerdict); err != nil || badVerdict.OK || len(badVerdict.Violations) == 0 {
+			t.Fatalf("expected structured rejection verdict on stdout, got: %s", string(badOut))
+		}
+	})
+
+	t.Run("guard_workflow_valid_and_missing_milestone_rejected", func(t *testing.T) {
+		const (
+			digest     = "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855"
+			baseCommit = "1111111111111111111111111111111111111111"
+			headCommit = "2222222222222222222222222222222222222222"
+		)
+		result := map[string]any{
+			"conversation_id":  "conv-cli-001",
+			"status":           "success",
+			"response":         "ok",
+			"duration_seconds": 1.0,
+			"num_turns":        1,
+			"usage": map[string]any{
+				"input_tokens":      10,
+				"output_tokens":     5,
+				"thinking_tokens":   0,
+				"cache_read_tokens": 0,
+				"total_tokens":      15,
+			},
+		}
+		milestone := map[string]any{"number": 1, "state": "OPEN", "title": "Milestone 1"}
+		makeEnv := func(includeParentMilestone bool) map[string]any {
+			parent := map[string]any{
+				"graphqlIssue": map[string]any{
+					"id":     "I_cli_001",
+					"number": 12,
+					"state":  "OPEN",
+					"title":  "CLI workflow test",
+				},
+			}
+			if includeParentMilestone {
+				parent["milestone"] = milestone
+			}
+			return map[string]any{
+				"conversation": map[string]any{
+					"seedId": "seed-cli-012",
+					"conversation": map[string]any{
+						"conversationId": "conv-cli-001",
+						"surface":        "cli",
+						"promptDigest":   digest,
+					},
+					"execution": map[string]any{
+						"conversationId": "conv-cli-001",
+						"surface":        "cli",
+						"promptDigest":   digest,
+						"events":         []map[string]any{{"event": "result", "result": result}},
+						"result":         result,
+					},
+					"headCommit": headCommit,
+				},
+				"planning": map[string]any{
+					"milestone":   map[string]any{"graphqlMilestone": milestone},
+					"parentIssue": parent,
+					"subIssues": []map[string]any{
+						{
+							"parentIssueNumber": 12,
+							"graphqlIssue": map[string]any{
+								"id":     "I_cli_002",
+								"number": 13,
+								"state":  "OPEN",
+								"title":  "CLI workflow sub-issue",
+							},
+							"milestone": milestone,
+						},
+					},
+					"activeSubIssueNumber": 13,
+				},
+				"worktree": map[string]any{
+					"seed": map[string]any{
+						"seedId": "seed-cli-012",
+						"conversation": map[string]any{
+							"conversationId": "conv-cli-001",
+							"surface":        "cli",
+							"promptDigest":   digest,
+						},
+						"repository":   "https://github.com/example-org/example-repo.git",
+						"baseRef":      "refs/heads/integration/main",
+						"baseCommit":   baseCommit,
+						"targetRole":   "feature",
+						"targetBranch": "feat/cli-workflow",
+						"worktreePath": "/home/dev/src/worktrees/example-repo/feat-cli-workflow",
+						"locked":       false,
+						"storage":      "memory",
+						"treeSnapshot": map[string]any{
+							"repo":      "https://github.com/example-org/example-repo.git",
+							"ref":       "refs/heads/integration/main",
+							"commitOID": baseCommit,
+							"entries":   []map[string]any{{"path": "contracts/basic_workflow/main.cue", "kind": "file"}},
+						},
+					},
+				},
+				"pullRequest": map[string]any{
+					"repository": "example-org/example-repo",
+					"number":     120,
+					"headBranch": "feat/cli-workflow",
+					"baseBranch": "integration/main",
+					"headCommit": headCommit,
+					"baseCommit": baseCommit,
+					"draft":      false,
+					"state":      "OPEN",
+					"graphqlPR": map[string]any{
+						"number":           120,
+						"title":            "feat: cli workflow",
+						"state":            "OPEN",
+						"headRefName":      "feat/cli-workflow",
+						"baseRefName":      "integration/main",
+						"headRefOid":       headCommit,
+						"baseRefOid":       baseCommit,
+						"isDraft":          false,
+						"mergeable":        "MERGEABLE",
+						"mergeStateStatus": "CLEAN",
+					},
+					"cliView": map[string]any{
+						"number":      120,
+						"title":       "feat: cli workflow",
+						"state":       "OPEN",
+						"headRefName": "feat/cli-workflow",
+						"baseRefName": "integration/main",
+						"headRefOid":  headCommit,
+						"baseRefOid":  baseCommit,
+						"isDraft":     false,
+					},
+					"closingIssueNumbers": []int{13},
+				},
+				"status": "in_review",
+			}
+		}
+
+		rawOK, _ := json.Marshal(makeEnv(true))
+		okCmd := exec.Command(bin, "guard", "workflow")
+		okCmd.Stdin = bytes.NewReader(rawOK)
+		if out, err := okCmd.CombinedOutput(); err != nil {
+			t.Fatalf("expected valid workflow to pass, got err=%v out=%s", err, string(out))
+		}
+
+		rawBad, _ := json.Marshal(makeEnv(false))
+		badCmd := exec.Command(bin, "guard", "workflow")
+		badCmd.Stdin = bytes.NewReader(rawBad)
+		if err := badCmd.Run(); err == nil {
+			t.Fatalf("expected workflow without parent milestone to exit non-zero")
+		}
+
+		legacyCmd := exec.Command(bin, "guard", "implementation")
+		legacyCmd.Stdin = bytes.NewReader(rawOK)
+		if err := legacyCmd.Run(); err == nil {
+			t.Fatalf("expected legacy `guard implementation` subcommand to exit non-zero")
+		}
+	})
+
 	t.Run("hook_launcher_script_pre_command_fail_closed", func(t *testing.T) {
 		ws := t.TempDir()
 		if err := os.MkdirAll(filepath.Join(ws, ".agents"), 0o755); err != nil {

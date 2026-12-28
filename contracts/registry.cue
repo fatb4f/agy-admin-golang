@@ -143,7 +143,7 @@ import "strings"
 
 	role: string & !=""
 
-	contractDirs: [...=~"^contracts/(ci|implementation|tree|worktree|common|agy)$"]
+	contractDirs: [...=~"^contracts/(common|agy|basic_workflow(/(conversation|planning|git_worktree|pull_request|ci_checks|telemetry))?)$"]
 
 	upstreams: [...#UpstreamSource] & [_, ...]
 
@@ -193,7 +193,7 @@ registry: #StackRegistry & {
 
 			role: "Local repository, tree, worktree, branch, and commit operations"
 
-			contractDirs: ["contracts/tree", "contracts/worktree"]
+			contractDirs: ["contracts/basic_workflow/git_worktree"]
 
 			upstreams: [
 
@@ -281,7 +281,11 @@ registry: #StackRegistry & {
 
 			role: "GitHub REST & GraphQL APIs (Discussions, Milestones, Issues, Sub-Issues, PRs, Checks)"
 
-			contractDirs: ["contracts/implementation", "contracts/ci"]
+			contractDirs: [
+				"contracts/basic_workflow/planning",
+				"contracts/basic_workflow/pull_request",
+				"contracts/basic_workflow/ci_checks",
+			]
 
 			upstreams: [
 
@@ -381,7 +385,10 @@ registry: #StackRegistry & {
 
 			role: "GitHub CLI (go-gh) PR view, checks rollup, and merge gate execution"
 
-			contractDirs: ["contracts/implementation", "contracts/ci"]
+			contractDirs: [
+				"contracts/basic_workflow/pull_request",
+				"contracts/basic_workflow/ci_checks",
+			]
 
 			upstreams: [
 
@@ -533,7 +540,7 @@ registry: #StackRegistry & {
 
 			role: "Core Tracing, Metrics, Logging SDKs and otelhttp transport instrumentation"
 
-			contractDirs: ["contracts/common", "contracts/ci"]
+			contractDirs: ["contracts/common", "contracts/basic_workflow/telemetry"]
 
 			upstreams: [
 
@@ -713,7 +720,11 @@ registry: #StackRegistry & {
 
 			role: "GenAI execute_tool / agent session semantic conventions, Python SDK alignment, and redaction defaults"
 
-			contractDirs: ["contracts/agy", "contracts/tree", "contracts/worktree"]
+			contractDirs: [
+				"contracts/agy",
+				"contracts/basic_workflow/conversation",
+				"contracts/basic_workflow/telemetry",
+			]
 
 			upstreams: [
 

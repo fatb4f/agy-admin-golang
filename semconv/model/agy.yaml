@@ -71,6 +71,12 @@ attributes:
     stability: development
     examples: ["integration/main", "feat/seed-pipeline-contracts"]
 
+  - key: agy.worktree.base_ref_name
+    type: string
+    brief: Source Git ref name from which the worktree was created (refs/heads/main for integration, refs/heads/integration/main for worker trees).
+    stability: development
+    examples: ["refs/heads/main", "refs/heads/integration/main"]
+
   - key: agy.worktree.base_commit
     type: string
     brief: Pinned 40-character hexadecimal Git base commit OID.
@@ -102,13 +108,113 @@ attributes:
     type: string
     brief: CUE contract package evaluated by the validation gate.
     stability: development
-    examples: ["contracts/worktree", "contracts/tree"]
+    examples: ["contracts/worktree", "contracts/tree", "contracts/basic_workflow"]
 
   - key: agy.contract.admitted
     type: boolean
     brief: Whether the CUE contract gate admitted the operation.
     stability: development
     examples: [true]
+
+  - key: agy.workflow.stage
+    type:
+      members:
+        - id: conversation
+          value: conversation
+          brief: Initiating Antigravity conversation intake stage.
+          stability: development
+        - id: milestone
+          value: milestone
+          brief: GitHub milestone creation or binding stage.
+          stability: development
+        - id: parent_issue
+          value: parent_issue
+          brief: GitHub parent tracking issue creation or update stage.
+          stability: development
+        - id: sub_issue
+          value: sub_issue
+          brief: Scoped GitHub sub-issue creation or linking stage.
+          stability: development
+        - id: worktree
+          value: worktree
+          brief: Isolated Git worktree provisioning and validation stage.
+          stability: development
+        - id: pull_request
+          value: pull_request
+          brief: GitHub pull request creation or update stage.
+          stability: development
+        - id: ci_checks
+          value: ci_checks
+          brief: CI checks evaluation and merge decision stage.
+          stability: development
+        - id: cleanup
+          value: cleanup
+          brief: Post-merge worktree pruning and workspace cleanup stage.
+          stability: development
+    brief: Lifecycle stage of the basic development workflow.
+    stability: development
+    examples: ["conversation", "worktree", "ci_checks"]
+
+  - key: agy.workflow.run_id
+    type: string
+    brief: Unique identifier correlating telemetry spans across a single basic workflow run.
+    stability: development
+    examples: ["wf-run-01jf8x"]
+
+  - key: agy.workflow.milestone_number
+    type: int
+    brief: GitHub milestone number tracking the workflow deliverable.
+    stability: development
+    examples: [1, 12]
+
+  - key: agy.workflow.issue_number
+    type: int
+    brief: GitHub issue number associated with the workflow stage.
+    stability: development
+    examples: [42]
+
+  - key: agy.workflow.parent_issue_number
+    type: int
+    brief: GitHub parent tracking issue number linked to a sub-issue.
+    stability: development
+    examples: [10]
+
+  - key: agy.workflow.pr_number
+    type: int
+    brief: GitHub pull request number associated with the workflow change.
+    stability: development
+    examples: [108]
+
+  - key: agy.workflow.head_commit
+    type: string
+    brief: Pinned 40-character hexadecimal Git head commit OID for the pull request or CI check.
+    stability: development
+    examples: ["596d7b37ce9a49181bf9079a7913a83f6ead2798"]
+
+  - key: agy.workflow.merge_decision
+    type:
+      members:
+        - id: allow_merge
+          value: "ALLOW_MERGE"
+          brief: All required checks and contract gates passed; pull request is cleared to merge.
+          stability: development
+        - id: hold
+          value: "HOLD"
+          brief: Pull request merge is held pending required checks, reviews, or resolution.
+          stability: development
+        - id: reject
+          value: "REJECT"
+          brief: Pull request merge is rejected due to failing checks or contract violations.
+          stability: development
+    brief: Merge readiness decision emitted by the CI checks stage.
+    stability: development
+    examples: ["ALLOW_MERGE", "HOLD", "REJECT"]
+
+  - key: agy.workflow.pruned_worktree_count
+    type: int
+    brief: Number of temporary Git worktrees pruned during workflow cleanup.
+    stability: development
+    examples: [1, 2]
 
 spans:
   - type: agy.worktree.seed
@@ -153,4 +259,202 @@ spans:
       - ref: agy.contract.admitted
         requirement_level: required
       - ref: agy.conversation.id
+        requirement_level: recommended
+
+  - type: agy.workflow.conversation
+    name:
+      note: Span name describing the basic workflow conversation intake stage.
+    kind: internal
+    stability: development
+    brief: Records initiation of a basic workflow run from an Antigravity conversation prompt.
+    attributes:
+      - ref: agy.surface
+        requirement_level: required
+      - ref: agy.conversation.id
+        requirement_level: required
+      - ref: agy.conversation.prompt_digest
+        requirement_level: required
+      - ref: agy.workflow.stage
+        requirement_level: required
+      - ref: agy.workflow.run_id
+        requirement_level: recommended
+      - ref: agy.project.id
+        requirement_level: recommended
+
+  - type: agy.workflow.milestone
+    name:
+      note: Span name describing the basic workflow milestone stage.
+    kind: internal
+    stability: development
+    brief: Creates or binds the GitHub milestone tracking the basic workflow deliverable.
+    attributes:
+      - ref: agy.surface
+        requirement_level: required
+      - ref: agy.conversation.id
+        requirement_level: required
+      - ref: agy.workflow.stage
+        requirement_level: required
+      - ref: agy.workflow.milestone_number
+        requirement_level: required
+      - ref: agy.workflow.run_id
+        requirement_level: recommended
+      - ref: agy.project.id
+        requirement_level: recommended
+
+  - type: agy.workflow.parent_issue
+    name:
+      note: Span name describing the basic workflow parent tracking issue stage.
+    kind: internal
+    stability: development
+    brief: Creates or updates the GitHub parent tracking issue bound to the workflow milestone.
+    attributes:
+      - ref: agy.surface
+        requirement_level: required
+      - ref: agy.conversation.id
+        requirement_level: required
+      - ref: agy.workflow.stage
+        requirement_level: required
+      - ref: agy.workflow.milestone_number
+        requirement_level: required
+      - ref: agy.workflow.issue_number
+        requirement_level: required
+      - ref: agy.workflow.run_id
+        requirement_level: recommended
+      - ref: agy.project.id
+        requirement_level: recommended
+
+  - type: agy.workflow.sub_issue
+    name:
+      note: Span name describing the basic workflow sub-issue stage.
+    kind: internal
+    stability: development
+    brief: Creates or links a scoped GitHub sub-issue under the workflow parent tracking issue.
+    attributes:
+      - ref: agy.surface
+        requirement_level: required
+      - ref: agy.conversation.id
+        requirement_level: required
+      - ref: agy.workflow.stage
+        requirement_level: required
+      - ref: agy.workflow.parent_issue_number
+        requirement_level: required
+      - ref: agy.workflow.issue_number
+        requirement_level: required
+      - ref: agy.workflow.milestone_number
+        requirement_level: recommended
+      - ref: agy.workflow.run_id
+        requirement_level: recommended
+      - ref: agy.project.id
+        requirement_level: recommended
+
+  - type: agy.workflow.worktree
+    name:
+      note: Span name describing the basic workflow Git worktree provisioning stage.
+    kind: internal
+    stability: development
+    brief: Provisions or validates an isolated Git worktree (integration from main HEAD, or worker from integration/main HEAD) linked to GitHub milestone/issue metadata.
+    attributes:
+      - ref: agy.surface
+        requirement_level: required
+      - ref: agy.conversation.id
+        requirement_level: required
+      - ref: agy.workflow.stage
+        requirement_level: required
+      - ref: agy.worktree.seed_id
+        requirement_level: required
+      - ref: agy.worktree.role
+        requirement_level: required
+      - ref: agy.worktree.branch
+        requirement_level: required
+      - ref: agy.worktree.base_commit
+        requirement_level: required
+      - ref: agy.worktree.locked
+        requirement_level: required
+      - ref: agy.worktree.base_ref_name
+        requirement_level: recommended
+      - ref: agy.worktree.storage
+        requirement_level: recommended
+      - ref: agy.workflow.milestone_number
+        requirement_level: recommended
+      - ref: agy.workflow.parent_issue_number
+        requirement_level: recommended
+      - ref: agy.workflow.issue_number
+        requirement_level: recommended
+      - ref: agy.workflow.run_id
+        requirement_level: recommended
+      - ref: agy.project.id
+        requirement_level: recommended
+
+  - type: agy.workflow.pull_request
+    name:
+      note: Span name describing the basic workflow pull request stage.
+    kind: internal
+    stability: development
+    brief: Opens or updates a GitHub pull request (worker sub-issue PR targeting integration/main, or integration parent-issue PR targeting main).
+    attributes:
+      - ref: agy.surface
+        requirement_level: required
+      - ref: agy.conversation.id
+        requirement_level: required
+      - ref: agy.workflow.stage
+        requirement_level: required
+      - ref: agy.workflow.pr_number
+        requirement_level: required
+      - ref: agy.workflow.head_commit
+        requirement_level: required
+      - ref: agy.workflow.milestone_number
+        requirement_level: recommended
+      - ref: agy.workflow.parent_issue_number
+        requirement_level: recommended
+      - ref: agy.workflow.issue_number
+        requirement_level: recommended
+      - ref: agy.workflow.run_id
+        requirement_level: recommended
+      - ref: agy.project.id
+        requirement_level: recommended
+
+  - type: agy.workflow.ci_checks
+    name:
+      note: Span name describing the basic workflow CI checks and merge decision stage.
+    kind: internal
+    stability: development
+    brief: Evaluates required CI checks and contract gates to emit a merge decision.
+    attributes:
+      - ref: agy.surface
+        requirement_level: required
+      - ref: agy.conversation.id
+        requirement_level: required
+      - ref: agy.workflow.stage
+        requirement_level: required
+      - ref: agy.workflow.head_commit
+        requirement_level: required
+      - ref: agy.workflow.merge_decision
+        requirement_level: required
+      - ref: agy.workflow.pr_number
+        requirement_level: recommended
+      - ref: agy.workflow.run_id
+        requirement_level: recommended
+      - ref: agy.project.id
+        requirement_level: recommended
+
+  - type: agy.workflow.cleanup
+    name:
+      note: Span name describing the basic workflow post-merge cleanup stage.
+    kind: internal
+    stability: development
+    brief: Prunes temporary Git worktrees and reconciles workspace state after completion.
+    attributes:
+      - ref: agy.surface
+        requirement_level: required
+      - ref: agy.conversation.id
+        requirement_level: required
+      - ref: agy.workflow.stage
+        requirement_level: required
+      - ref: agy.workflow.pruned_worktree_count
+        requirement_level: required
+      - ref: agy.worktree.branch
+        requirement_level: recommended
+      - ref: agy.workflow.run_id
+        requirement_level: recommended
+      - ref: agy.project.id
         requirement_level: recommended

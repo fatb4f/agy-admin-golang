@@ -6,5 +6,5 @@ import "embed"
 // and Antigravity plugin manifests so runtime Go guards and CLI commands evaluate
 // identically to `cue vet -c ./...` without requiring an external `cue` binary.
 //
-//go:embed cue.mod integrity.cue plugin.json hooks.json semconv/model/manifest.yaml semconv/templates/registry/cue/weaver.yaml contracts/*.cue contracts/common/*.cue contracts/agy/*.cue contracts/tree/*.cue contracts/worktree/*.cue contracts/implementation/*.cue contracts/ci/*.cue
+//go:embed cue.mod integrity.cue plugin.json hooks.json semconv/model/manifest.yaml semconv/templates/registry/cue/weaver.yaml contracts/*.cue contracts/common/*.cue contracts/agy/*.cue contracts/basic_workflow/*.cue contracts/basic_workflow/*/*.cue
 var ContractFS embed.FS

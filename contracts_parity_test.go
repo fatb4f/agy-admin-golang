@@ -23,11 +23,36 @@ import (
 var contractFS = agyadmin.ContractFS
 
 func TestLoadConfigFSParity(t *testing.T) {
-	g, err := guard.LoadEmbeddedContracts(contractFS, ".", "./contracts", "./contracts/common", "./contracts/agy", "./contracts/tree", "./contracts/worktree", "./contracts/implementation", "./contracts/ci")
+	g, err := guard.LoadEmbeddedContracts(
+		contractFS,
+		".",
+		"./contracts",
+		"./contracts/common",
+		"./contracts/agy",
+		"./contracts/basic_workflow",
+		"./contracts/basic_workflow/conversation",
+		"./contracts/basic_workflow/planning",
+		"./contracts/basic_workflow/git_worktree",
+		"./contracts/basic_workflow/pull_request",
+		"./contracts/basic_workflow/ci_checks",
+		"./contracts/basic_workflow/telemetry",
+	)
 	if err != nil {
 		t.Fatalf("LoadEmbeddedContracts: %v", err)
 	}
-	for _, name := range []string{"integrity", "contracts", "common", "agy", "tree", "worktree", "implementation", "ci"} {
+	for _, name := range []string{
+		"integrity",
+		"contracts",
+		"common",
+		"agy",
+		"basic_workflow",
+		"conversation",
+		"planning",
+		"git_worktree",
+		"pull_request",
+		"ci_checks",
+		"telemetry",
+	} {
 		t.Run(name, func(t *testing.T) {
 			val, ok := g.Package(name)
 			if !ok {
@@ -232,13 +257,13 @@ func TestLiveRepoTreeSnapshotParity(t *testing.T) {
 		IgnoredDirty []string        `json:"ignoredDirty"`
 	}
 
-	g, err := guard.LoadEmbeddedContracts(contractFS, "./contracts/tree")
+	g, err := guard.LoadEmbeddedContracts(contractFS, "./contracts/basic_workflow/git_worktree")
 	if err != nil {
 		t.Fatalf("LoadEmbeddedContracts: %v", err)
 	}
-	treePkg, ok := g.Package("tree")
+	treePkg, ok := g.Package("git_worktree")
 	if !ok {
-		t.Fatalf("missing package tree")
+		t.Fatalf("missing package git_worktree")
 	}
 	ctx := g.Context()
 
@@ -423,21 +448,17 @@ result: validateTree(snap, policy)
 }
 
 func TestTreeAndWorktreeSeedParity(t *testing.T) {
-	g, err := guard.LoadEmbeddedContracts(contractFS, "./contracts/tree", "./contracts/worktree")
+	g, err := guard.LoadEmbeddedContracts(contractFS, "./contracts/basic_workflow")
 	if err != nil {
 		t.Fatalf("LoadEmbeddedContracts: %v", err)
 	}
-	treePkg, ok := g.Package("tree")
+	wtPkg, ok := g.Package("basic_workflow")
 	if !ok {
-		t.Fatalf("missing package tree")
-	}
-	wtPkg, ok := g.Package("worktree")
-	if !ok {
-		t.Fatalf("missing package worktree")
+		t.Fatalf("missing package basic_workflow")
 	}
 	ctx := g.Context()
 
-	defaultPolicy := treePkg.LookupPath(cue.ParsePath("defaultAgyTreePolicy"))
+	defaultPolicy := wtPkg.LookupPath(cue.ParsePath("defaultAgyTreePolicy"))
 	if err := defaultPolicy.Err(); err != nil {
 		t.Fatalf("lookup defaultAgyTreePolicy: %v", err)
 	}
@@ -491,7 +512,7 @@ result: admitSeed(seed, policy)
 				repo: "https://github.com/fatb4f/agy-admin-golang.git"
 				ref: "refs/heads/main"
 				commitOID: "`+sampleCommit+`"
-				entries: [{path: "contracts/worktree/worktree.cue", kind: "file"}]
+				entries: [{path: "contracts/basic_workflow/git_worktree/fragment.cue", kind: "file"}]
 			}
 		}`, true)
 	})
@@ -522,13 +543,34 @@ result: admitSeed(seed, policy)
 			seedId: "seed-pin-bad"
 			conversation: {conversationId: "c3", surface: "cli", promptDigest: "`+sampleDigest+`"}
 			repository: "https://github.com/fatb4f/agy-admin-golang.git"
-			baseRef: "refs/heads/main"
+			baseRef: "refs/heads/integration/main"
 			baseCommit: "1111111111111111111111111111111111111111"
 			targetRole: "feature"
 			targetBranch: "feat/seed-pipeline-contracts"
 			worktreePath: "/home/dev/src/worktrees/agy-admin-golang/feat-seed"
 			locked: false
 			storage: "memory"
+			treeSnapshot: {
+				repo: "https://github.com/fatb4f/agy-admin-golang.git"
+				ref: "refs/heads/integration/main"
+				commitOID: "`+sampleCommit+`"
+				entries: [{path: "go.mod", kind: "file"}]
+			}
+		}`, false)
+	})
+
+	t.Run("worker_seeded_from_main_rejected", func(t *testing.T) {
+		checkAdmit(t, `{
+			seedId: "seed-worker-main"
+			conversation: {conversationId: "c3b", surface: "cli", promptDigest: "`+sampleDigest+`"}
+			repository: "https://github.com/fatb4f/agy-admin-golang.git"
+			baseRef: "refs/heads/main"
+			baseCommit: "`+sampleCommit+`"
+			targetRole: "feature"
+			targetBranch: "feat/seed-pipeline-contracts"
+			worktreePath: "/home/dev/src/worktrees/agy-admin-golang/feat-seed"
+			locked: false
+			storage: "filesystem"
 			treeSnapshot: {
 				repo: "https://github.com/fatb4f/agy-admin-golang.git"
 				ref: "refs/heads/main"
@@ -543,7 +585,7 @@ result: admitSeed(seed, policy)
 			seedId: "seed-bad-root"
 			conversation: {conversationId: "c4", surface: "desktop", promptDigest: "`+sampleDigest+`"}
 			repository: "https://github.com/fatb4f/agy-admin-golang.git"
-			baseRef: "refs/heads/main"
+			baseRef: "refs/heads/integration/main"
 			baseCommit: "`+sampleCommit+`"
 			targetRole: "feature"
 			targetBranch: "feat/seed-pipeline-contracts"
@@ -552,7 +594,7 @@ result: admitSeed(seed, policy)
 			storage: "filesystem"
 			treeSnapshot: {
 				repo: "https://github.com/fatb4f/agy-admin-golang.git"
-				ref: "refs/heads/main"
+				ref: "refs/heads/integration/main"
 				commitOID: "`+sampleCommit+`"
 				entries: [{path: "tmp/leak.txt", kind: "file"}]
 			}
@@ -564,7 +606,7 @@ result: admitSeed(seed, policy)
 			seedId: "seed-tilde-path"
 			conversation: {conversationId: "c5", surface: "cli", promptDigest: "` + sampleDigest + `"}
 			repository: "https://github.com/fatb4f/agy-admin-golang.git"
-			baseRef: "refs/heads/main"
+			baseRef: "refs/heads/integration/main"
 			baseCommit: "` + sampleCommit + `"
 			targetRole: "feature"
 			targetBranch: "feat/seed-pipeline-contracts"
@@ -573,7 +615,7 @@ result: admitSeed(seed, policy)
 			storage: "filesystem"
 			treeSnapshot: {
 				repo: "https://github.com/fatb4f/agy-admin-golang.git"
-				ref: "refs/heads/main"
+				ref: "refs/heads/integration/main"
 				commitOID: "` + sampleCommit + `"
 				entries: [{path: "go.mod", kind: "file"}]
 			}
@@ -598,7 +640,7 @@ result: admitSeed(seed, policy)
 				seedId: "seed-bad-path"
 				conversation: {conversationId: "c6", surface: "cli", promptDigest: "` + sampleDigest + `"}
 				repository: "https://github.com/fatb4f/agy-admin-golang.git"
-				baseRef: "refs/heads/main"
+				baseRef: "refs/heads/integration/main"
 				baseCommit: "` + sampleCommit + `"
 				targetRole: "feature"
 				targetBranch: "feat/seed-pipeline-contracts"
@@ -607,7 +649,7 @@ result: admitSeed(seed, policy)
 				storage: "filesystem"
 				treeSnapshot: {
 					repo: "https://github.com/fatb4f/agy-admin-golang.git"
-					ref: "refs/heads/main"
+					ref: "refs/heads/integration/main"
 					commitOID: "` + sampleCommit + `"
 					entries: [{path: "go.mod", kind: "file"}]
 				}
@@ -727,7 +769,7 @@ func containsSubstring(items []string, needle string) bool {
 	return false
 }
 
-func synthImplementationEnvelope() map[string]any {
+func synthBasicWorkflowEnvelope() map[string]any {
 	result := map[string]any{
 		"conversation_id":  "conv-synth-001",
 		"status":           "success",
@@ -742,49 +784,19 @@ func synthImplementationEnvelope() map[string]any {
 			"total_tokens":      160,
 		},
 	}
+	milestone := map[string]any{
+		"number": 1,
+		"state":  "OPEN",
+		"title":  "Basic Workflow Contracts",
+	}
 	return map[string]any{
-		"issue": map[string]any{
-			"graphqlIssue": map[string]any{
-				"id":     "I_synth_001",
-				"number": 42,
-				"state":  "OPEN",
-				"title":  "Define domain contracts",
-				"subIssuesSummary": map[string]any{
-					"total":            1,
-					"completed":        0,
-					"percentCompleted": 0,
-				},
-				"issueDependenciesSummary": map[string]any{
-					"blockedBy":      0,
-					"blocking":       0,
-					"totalBlockedBy": 0,
-					"totalBlocking":  0,
-				},
+		"conversation": map[string]any{
+			"seedId": "seed-feature-042",
+			"conversation": map[string]any{
+				"conversationId": "conv-synth-001",
+				"surface":        "desktop",
+				"promptDigest":   synthDigest,
 			},
-		},
-		"subIssues": []map[string]any{
-			{
-				"parentIssueNumber": 42,
-				"graphqlIssue": map[string]any{
-					"id":     "I_synth_002",
-					"number": 43,
-					"state":  "OPEN",
-					"title":  "Sub-issue task",
-				},
-			},
-		},
-		"discussions": []map[string]any{
-			{
-				"discussion": map[string]any{
-					"id":     "D_synth_001",
-					"number": 7,
-					"title":  "Design thread",
-					"closed": false,
-					"locked": false,
-				},
-			},
-		},
-		"seedBinding": map[string]any{
 			"execution": map[string]any{
 				"conversationId": "conv-synth-001",
 				"surface":        "desktop",
@@ -795,6 +807,58 @@ func synthImplementationEnvelope() map[string]any {
 				},
 				"result": result,
 			},
+			"headCommit": synthHeadCommit,
+		},
+		"planning": map[string]any{
+			"milestone": map[string]any{
+				"graphqlMilestone": milestone,
+			},
+			"parentIssue": map[string]any{
+				"graphqlIssue": map[string]any{
+					"id":     "I_synth_001",
+					"number": 42,
+					"state":  "OPEN",
+					"title":  "Define domain contracts",
+					"subIssuesSummary": map[string]any{
+						"total":            1,
+						"completed":        0,
+						"percentCompleted": 0,
+					},
+					"issueDependenciesSummary": map[string]any{
+						"blockedBy":      0,
+						"blocking":       0,
+						"totalBlockedBy": 0,
+						"totalBlocking":  0,
+					},
+				},
+				"milestone": milestone,
+			},
+			"subIssues": []map[string]any{
+				{
+					"parentIssueNumber": 42,
+					"graphqlIssue": map[string]any{
+						"id":     "I_synth_002",
+						"number": 43,
+						"state":  "OPEN",
+						"title":  "Sub-issue task",
+					},
+					"milestone": milestone,
+				},
+			},
+			"activeSubIssueNumber": 43,
+			"discussions": []map[string]any{
+				{
+					"discussion": map[string]any{
+						"id":     "D_synth_001",
+						"number": 7,
+						"title":  "Design thread",
+						"closed": false,
+						"locked": false,
+					},
+				},
+			},
+		},
+		"worktree": map[string]any{
 			"seed": map[string]any{
 				"seedId": "seed-feature-042",
 				"conversation": map[string]any{
@@ -803,7 +867,7 @@ func synthImplementationEnvelope() map[string]any {
 					"promptDigest":   synthDigest,
 				},
 				"repository":   "https://github.com/example-org/example-repo.git",
-				"baseRef":      "refs/heads/main",
+				"baseRef":      "refs/heads/integration/main",
 				"baseCommit":   synthBaseCommit,
 				"targetRole":   "feature",
 				"targetBranch": "feat/domain-contracts",
@@ -812,14 +876,13 @@ func synthImplementationEnvelope() map[string]any {
 				"storage":      "memory",
 				"treeSnapshot": map[string]any{
 					"repo":      "https://github.com/example-org/example-repo.git",
-					"ref":       "refs/heads/main",
+					"ref":       "refs/heads/integration/main",
 					"commitOID": synthBaseCommit,
 					"entries": []map[string]any{
-						{"path": "contracts/implementation/implementation.cue", "kind": "file", "mode": "0644"},
+						{"path": "contracts/basic_workflow/main.cue", "kind": "file", "mode": "0644"},
 					},
 				},
 			},
-			"headCommit": synthHeadCommit,
 		},
 		"pullRequest": map[string]any{
 			"repository": "example-org/example-repo",
@@ -884,16 +947,30 @@ func synthImplementationEnvelope() map[string]any {
 					"restCreateComment": map[string]any{"body": "Ready for review"},
 				},
 			},
-			"closingIssueNumbers": []int{42},
+			"closingIssueNumbers": []int{43},
 		},
-		"stage": "approved",
+		"status": "approved",
 		"telemetrySpan": map[string]any{
-			"spanName": "agy.contract.validate contracts/implementation",
+			"spanName": "agy.contract.validate contracts/basic_workflow",
 			"attributes": map[string]any{
 				"agy.surface":           "desktop",
-				"agy.contract.package":  "contracts/implementation",
+				"agy.contract.package":  "contracts/basic_workflow",
 				"agy.contract.admitted": true,
 				"agy.conversation.id":   "conv-synth-001",
+			},
+		},
+		"stageSpans": []map[string]any{
+			{
+				"stage": "conversation",
+				"span": map[string]any{
+					"spanName": "agy.workflow.conversation conv-synth-001",
+					"attributes": map[string]any{
+						"agy.surface":                    "desktop",
+						"agy.conversation.id":            "conv-synth-001",
+						"agy.conversation.prompt_digest": synthDigest,
+						"agy.workflow.stage":             "conversation",
+					},
+				},
 			},
 		},
 	}
@@ -974,7 +1051,7 @@ func synthCIEvidence() map[string]any {
 		"targetCommit":    synthHeadCommit,
 		"baseCommit":      synthBaseCommit,
 		"expectedBaseRef": "integration/main",
-		"impl":            synthImplementationEnvelope(),
+		"workflow":        synthBasicWorkflowEnvelope(),
 		"graphqlCheckRuns": []map[string]any{
 			{
 				"headSha": synthHeadCommit,
@@ -1042,16 +1119,16 @@ func synthCIEvidence() map[string]any {
 			"conversationId":     "conv-synth-001",
 			"promptDigest":       synthDigest,
 			"surface":            "desktop",
-			"contractPackage":    "contracts/ci",
+			"contractPackage":    "contracts/basic_workflow",
 			"runId":              "run-synth-001",
 			"fresh":              true,
 			"assignedChecksOnce": true,
 			"redactionClean":     true,
 			"contractSpan": map[string]any{
-				"spanName": "agy.contract.validate contracts/ci",
+				"spanName": "agy.contract.validate contracts/basic_workflow",
 				"attributes": map[string]any{
 					"agy.surface":           "desktop",
-					"agy.contract.package":  "contracts/ci",
+					"agy.contract.package":  "contracts/basic_workflow",
 					"agy.contract.admitted": true,
 					"agy.conversation.id":   "conv-synth-001",
 				},
@@ -1063,24 +1140,64 @@ func synthCIEvidence() map[string]any {
 	}
 }
 
-func TestImplementationParity(t *testing.T) {
-	g, err := guard.LoadSeedFlowContracts(contractFS)
+func TestBasicWorkflowParity(t *testing.T) {
+	g, err := guard.LoadBasicWorkflowContracts(contractFS)
 	if err != nil {
-		t.Fatalf("LoadSeedFlowContracts: %v", err)
+		t.Fatalf("LoadBasicWorkflowContracts: %v", err)
 	}
 
 	t.Run("valid_binding", func(t *testing.T) {
-		v, err := g.ValidateImplementation(mustMarshalJSON(t, synthImplementationEnvelope()))
+		v, err := g.ValidateBasicWorkflow(mustMarshalJSON(t, synthBasicWorkflowEnvelope()))
 		if err != nil {
-			t.Fatalf("ValidateImplementation unexpected error: %v", err)
+			t.Fatalf("ValidateBasicWorkflow unexpected error: %v", err)
 		}
 		if !v.OK || len(v.Violations) != 0 {
 			t.Fatalf("expected valid binding ok=true, got %+v", v)
 		}
 	})
 
+	t.Run("missing_parent_milestone_rejected", func(t *testing.T) {
+		env := synthBasicWorkflowEnvelope()
+		parent := env["planning"].(map[string]any)["parentIssue"].(map[string]any)
+		delete(parent, "milestone")
+
+		v, err := g.ValidateBasicWorkflow(mustMarshalJSON(t, env))
+		if err != nil {
+			t.Fatalf("ValidateBasicWorkflow unexpected error: %v", err)
+		}
+		if v.OK || len(v.Violations) == 0 {
+			t.Fatalf("expected missing parent milestone violation, got %+v", v)
+		}
+	})
+
+	t.Run("cleaned_up_without_topology_rejected", func(t *testing.T) {
+		env := synthBasicWorkflowEnvelope()
+		env["status"] = "cleaned_up"
+
+		v, err := g.ValidateBasicWorkflow(mustMarshalJSON(t, env))
+		if err != nil {
+			t.Fatalf("ValidateBasicWorkflow unexpected error: %v", err)
+		}
+		if v.OK || !containsSubstring(v.Violations, "status 'cleaned_up' requires worktree.topology verification") {
+			t.Fatalf("expected cleaned_up topology violation, got %+v", v)
+		}
+	})
+
+	t.Run("worker_closing_parent_issue_rejected", func(t *testing.T) {
+		env := synthBasicWorkflowEnvelope()
+		env["pullRequest"].(map[string]any)["closingIssueNumbers"] = []int{42, 43}
+
+		v, err := g.ValidateBasicWorkflow(mustMarshalJSON(t, env))
+		if err != nil {
+			t.Fatalf("ValidateBasicWorkflow unexpected error: %v", err)
+		}
+		if v.OK || !containsSubstring(v.Violations, "worker PR must not close parent issue #42 directly") {
+			t.Fatalf("expected worker closing parent issue violation, got %+v", v)
+		}
+	})
+
 	t.Run("merged_true_without_merge_request", func(t *testing.T) {
-		env := synthImplementationEnvelope()
+		env := synthBasicWorkflowEnvelope()
 		pr := env["pullRequest"].(map[string]any)
 		pr["state"] = "MERGED"
 		pr["graphqlPR"].(map[string]any)["state"] = "MERGED"
@@ -1090,11 +1207,11 @@ func TestImplementationParity(t *testing.T) {
 			"message": "Pull request successfully merged",
 			"sha":     synthHeadCommit,
 		}
-		env["stage"] = "merged"
+		env["status"] = "merged"
 
-		v, err := g.ValidateImplementation(mustMarshalJSON(t, env))
+		v, err := g.ValidateBasicWorkflow(mustMarshalJSON(t, env))
 		if err != nil {
-			t.Fatalf("ValidateImplementation unexpected error: %v", err)
+			t.Fatalf("ValidateBasicWorkflow unexpected error: %v", err)
 		}
 		if v.OK || !containsSubstring(v.Violations, "merged=true requires matching mergeRequest") {
 			t.Fatalf("expected missing mergeRequest violation, got %+v", v)
@@ -1102,31 +1219,31 @@ func TestImplementationParity(t *testing.T) {
 	})
 
 	t.Run("mismatched_sha", func(t *testing.T) {
-		env := synthImplementationEnvelope()
+		env := synthBasicWorkflowEnvelope()
 		pr := env["pullRequest"].(map[string]any)
 		pr["headCommit"] = synthAltCommit
 		pr["graphqlPR"].(map[string]any)["headRefOid"] = synthAltCommit
 		pr["cliView"].(map[string]any)["headRefOid"] = synthAltCommit
 
-		v, err := g.ValidateImplementation(mustMarshalJSON(t, env))
+		v, err := g.ValidateBasicWorkflow(mustMarshalJSON(t, env))
 		if err != nil {
-			t.Fatalf("ValidateImplementation unexpected error: %v", err)
+			t.Fatalf("ValidateBasicWorkflow unexpected error: %v", err)
 		}
-		if v.OK || !containsSubstring(v.Violations, "pullRequest.headCommit does not match seedBinding.headCommit") {
+		if v.OK || !containsSubstring(v.Violations, "pullRequest.headCommit does not match binding.headCommit") {
 			t.Fatalf("expected SHA mismatch violation, got %+v", v)
 		}
 	})
 
 	t.Run("invalid_tree_path", func(t *testing.T) {
-		env := synthImplementationEnvelope()
-		seed := env["seedBinding"].(map[string]any)["seed"].(map[string]any)
+		env := synthBasicWorkflowEnvelope()
+		seed := env["worktree"].(map[string]any)["seed"].(map[string]any)
 		seed["treeSnapshot"].(map[string]any)["entries"] = []map[string]any{
 			{"path": ".env", "kind": "file", "mode": "0644"},
 		}
 
-		v, err := g.ValidateImplementation(mustMarshalJSON(t, env))
+		v, err := g.ValidateBasicWorkflow(mustMarshalJSON(t, env))
 		if err != nil {
-			t.Fatalf("ValidateImplementation unexpected error: %v", err)
+			t.Fatalf("ValidateBasicWorkflow unexpected error: %v", err)
 		}
 		if v.OK || len(v.Violations) == 0 {
 			t.Fatalf("expected invalid tree path violation, got %+v", v)
@@ -1134,13 +1251,13 @@ func TestImplementationParity(t *testing.T) {
 	})
 
 	t.Run("invalid_seed_commit_pin", func(t *testing.T) {
-		env := synthImplementationEnvelope()
-		seed := env["seedBinding"].(map[string]any)["seed"].(map[string]any)
+		env := synthBasicWorkflowEnvelope()
+		seed := env["worktree"].(map[string]any)["seed"].(map[string]any)
 		seed["treeSnapshot"].(map[string]any)["commitOID"] = synthAltCommit
 
-		v, err := g.ValidateImplementation(mustMarshalJSON(t, env))
+		v, err := g.ValidateBasicWorkflow(mustMarshalJSON(t, env))
 		if err != nil {
-			t.Fatalf("ValidateImplementation unexpected error: %v", err)
+			t.Fatalf("ValidateBasicWorkflow unexpected error: %v", err)
 		}
 		if v.OK || !containsSubstring(v.Violations, "treeSnapshot.commitOID does not match pinned baseCommit") {
 			t.Fatalf("expected commit pin mismatch violation, got %+v", v)
@@ -1148,18 +1265,27 @@ func TestImplementationParity(t *testing.T) {
 	})
 
 	t.Run("closedness_rejects_unknown_field", func(t *testing.T) {
-		env := synthImplementationEnvelope()
+		env := synthBasicWorkflowEnvelope()
 		env["unexpectedField"] = true
-		if _, err := g.ValidateImplementation(mustMarshalJSON(t, env)); err == nil {
+		if _, err := g.ValidateBasicWorkflow(mustMarshalJSON(t, env)); err == nil {
 			t.Fatalf("expected unknown field to fail closedness validation")
 		}
 	})
 
 	t.Run("span_redaction_leak_rejected", func(t *testing.T) {
-		env := synthImplementationEnvelope()
+		env := synthBasicWorkflowEnvelope()
 		env["telemetrySpan"].(map[string]any)["attributes"].(map[string]any)["gen_ai.prompt"] = "raw prompt leak"
-		if _, err := g.ValidateImplementation(mustMarshalJSON(t, env)); err == nil {
+		if _, err := g.ValidateBasicWorkflow(mustMarshalJSON(t, env)); err == nil {
 			t.Fatalf("expected unredacted span attribute to fail validation")
+		}
+	})
+
+	t.Run("stage_span_redaction_leak_rejected", func(t *testing.T) {
+		env := synthBasicWorkflowEnvelope()
+		stageSpans := env["stageSpans"].([]map[string]any)
+		stageSpans[0]["span"].(map[string]any)["attributes"].(map[string]any)["gen_ai.prompt"] = "raw stage prompt leak"
+		if _, err := g.ValidateBasicWorkflow(mustMarshalJSON(t, env)); err == nil {
+			t.Fatalf("expected unredacted stageSpan attribute to fail validation")
 		}
 	})
 }
