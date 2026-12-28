@@ -12,6 +12,16 @@ The `agy-admin` binary embeds the entire CUE `v0.18.1` module via `embed.FS` and
 | CI Merge Gate | `agy-admin guard merge` | `basic_workflow.evaluateMergeReadiness` | Validates `#MergeEvidence`, required check contexts, branch protection, current-commit approvals, promotion gate, and fresh redacted telemetry sign-off. |
 | Span Redaction | `agy-admin guard span` | `agy.#ValidateSpanExport` | Blocks export of `gen_ai.prompt`, `gen_ai.completion`, and `gen_ai.tool.call.arguments` when redaction is enabled. |
 
+## Workflow Orchestration Scripts
+
+| Script | Stage | Fail-Closed Contract Gates |
+| --- | --- | --- |
+| `scripts/workflow_seed_integration.sh` | 5a. Integration Seed | Enforces `refs/heads/main` (or `origin/main`) base, creates/syncs locked `~/src/worktrees/<repo>/integration-main`, verifies pre/post via `agy-admin guard seed` and optional `guard topology`. |
+| `scripts/workflow_create_worker.sh` | 5b. Worker Seed | Requires locked `integration/main`, enforces `refs/heads/integration/main` base and `feat/*\|fix/*\|test/*` branch for a milestone sub-issue, creates unlocked worker tree under `~/src/worktrees/<repo>/*`, verifies via `agy-admin guard seed`. |
+| `scripts/workflow_open_pr.sh` | 6. PR Lifecycle | Enforces worker PRs target `integration/main` (`Closes #<sub-issue>`, forbids closing parent issue) and integration PRs target `main` from locked `integration/main` (`Closes #<parent-issue>`, default `--draft`), with optional `agy-admin guard workflow`. |
+| `scripts/workflow_cleanup_worktree.sh` | 7. Cleanup & Pruning | Refuses removing `main`, `integration/main`, or locked trees; removes merged worker trees (`git worktree remove` + `git worktree prune`), deletes merged local worker branches, and verifies via `agy-admin guard topology` and optional `guard workflow`. |
+| `scripts/workflow_verify.sh` | Inspection / Audit | Emits live `#TreeSnapshot` / `#WorktreeTopologySnapshot` JSON and evaluates `agy-admin guard <seed\|topology\|workflow\|merge\|span>`. |
+
 ## Plugin Health Verification
 
 In the `agy-admin-golang` repository itself, verify Weaver projection, manifest sync, CUE/Go parity, and Antigravity plugin validity:
