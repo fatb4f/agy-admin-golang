@@ -38,6 +38,33 @@ Run `agy-admin guard <subcommand>` (or `../../scripts/agy-admin.sh guard <subcom
      | agy-admin guard span --redaction=true
    ```
 
+## Workflow Orchestration & Cleanup Scripts
+
+Drive the contracted `main` → locked `integration/main` → unlocked worker worktree → PR → post-merge cleanup flow using the fail-closed scripts under `scripts/` (each backed by `agy-admin guard <seed|topology|workflow>`):
+
+1. **Seed/sync locked `integration/main` from `main` HEAD:**
+   ```bash
+   ./scripts/workflow_seed_integration.sh --parent-issue 5 --milestone 1 --verify-topology
+   ```
+2. **Create an unlocked worker worktree from `integration/main` HEAD for a milestone sub-issue:**
+   ```bash
+   ./scripts/workflow_create_worker.sh --branch feat/<slug> --sub-issue <num> --parent-issue 5 --verify-topology
+   ```
+3. **Open a worker PR (`-> integration/main`, `Closes #<sub-issue>`) or integration PR (`integration/main -> main`, `Closes #<parent-issue>`, default `--draft`):**
+   ```bash
+   ./scripts/workflow_open_pr.sh --repo-dir ~/src/worktrees/<repo>/feat-<slug> --sub-issue <num> --parent-issue 5 --title "feat: ..." --push
+   ./scripts/workflow_open_pr.sh --repo-dir ~/src/worktrees/<repo>/integration-main --parent-issue 5 --title "Basic Workflow"
+   ```
+4. **Immediately remove/prune merged worker worktrees and verify topology/workflow:**
+   ```bash
+   ./scripts/workflow_cleanup_worktree.sh --all-merged [--sync-integration] [--workflow-input envelope.json]
+   ```
+5. **Inspect live tree/topology snapshots or run contract gates directly:**
+   ```bash
+   ./scripts/workflow_verify.sh topology
+   ./scripts/workflow_verify.sh seed --role feature --branch feat/<slug> --worktree-path ~/src/worktrees/<repo>/feat-<slug>
+   ```
+
 ## Verification & Exit Semantics
 - Every gate reads strictly validated JSON (from `--input` or `stdin`) and prints a structured JSON verdict to `stdout`.
 - Exit code `0` means admitted/eligible (`admitted: true`, `ok: true`, or `decision: "ALLOW_MERGE"`).
