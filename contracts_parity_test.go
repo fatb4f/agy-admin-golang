@@ -3,11 +3,10 @@
 // Runtime parity harness verifying that `cuelang.org/go v0.18.1` loads and
 // evaluates the embedded CUE module directly via native `load.Config.FS`
 // (`pkg/guard/loader.go`) identically to `cue vet -c ./...`.
-package contracts_test
+package agyadmin_test
 
 import (
 	"bytes"
-	"embed"
 	"encoding/json"
 	"io/fs"
 	"os"
@@ -17,11 +16,11 @@ import (
 	"testing"
 
 	"cuelang.org/go/cue"
+	agyadmin "github.com/agy-admin/agy-admin-go"
 	"github.com/agy-admin/agy-admin-go/pkg/guard"
 )
 
-//go:embed cue.mod integrity.cue semconv/model/manifest.yaml semconv/templates/registry/cue/weaver.yaml contracts/*.cue contracts/common/*.cue contracts/agy/*.cue contracts/tree/*.cue contracts/worktree/*.cue contracts/implementation/*.cue contracts/ci/*.cue
-var contractFS embed.FS
+var contractFS = agyadmin.ContractFS
 
 func TestLoadConfigFSParity(t *testing.T) {
 	g, err := guard.LoadEmbeddedContracts(contractFS, ".", "./contracts", "./contracts/common", "./contracts/agy", "./contracts/tree", "./contracts/worktree", "./contracts/implementation", "./contracts/ci")
@@ -336,7 +335,7 @@ result: validateTree(snap, policy)
 		return cp
 	}
 
-	t.Run("allows_envrc_and_lowercase_docs", func(t *testing.T) {
+	t.Run("allows_plugin_roots_and_lowercase_docs", func(t *testing.T) {
 		snap := treeSnapshotJSON{
 			Repo:      baseSnap.Repo,
 			Ref:       baseSnap.Ref,
@@ -347,6 +346,14 @@ result: validateTree(snap, policy)
 				{Path: "agents.md", Kind: "file"},
 				{Path: "readme.md", Kind: "file"},
 				{Path: "control-theory-blueprint.md", Kind: "file"},
+				{Path: "embed.go", Kind: "file"},
+				{Path: "plugin.json", Kind: "file"},
+				{Path: "hooks.json", Kind: "file"},
+				{Path: "agents/agy-admin.md", Kind: "file"},
+				{Path: "assets/logo.svg", Kind: "file"},
+				{Path: "cmd/agy-admin/main.go", Kind: "file"},
+				{Path: "rules/AGENTS.md", Kind: "file"},
+				{Path: "skills/agy-admin-policy/SKILL.md", Kind: "file"},
 				{Path: "tools.go", Kind: "file"},
 				{Path: "semconv/model/agy.yaml", Kind: "file"},
 			},
@@ -355,7 +362,14 @@ result: validateTree(snap, policy)
 		}
 		ok, viols := evalSnap(t, snap)
 		if !ok || len(viols) != 0 {
-			t.Fatalf("expected allowed root docs and .envrc to pass, got ok=%v violations=%v", ok, viols)
+			t.Fatalf("expected allowed plugin roots, root docs, and .envrc to pass, got ok=%v violations=%v", ok, viols)
+		}
+	})
+
+	t.Run("rejects_compiled_bin_artifact", func(t *testing.T) {
+		ok, viols := evalSnap(t, withExtra(treeEntryJSON{Path: "bin/agy-admin", Kind: "file"}))
+		if ok || len(viols) == 0 {
+			t.Fatalf("expected bin/agy-admin to be rejected, got ok=%v violations=%v", ok, viols)
 		}
 	})
 

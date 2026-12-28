@@ -58,7 +58,7 @@ package agy
 }
 
 #AgyHookCommand: #{
-	type:     "command"
+	type?:    "command" | *"command"
 	command:  string & !=""
 	timeout?: int & >0
 }
@@ -69,16 +69,51 @@ package agy
 }
 
 #AgyHookEntry: #{
-	enabled?:          bool
-	PreToolUse?:       [...#AgyHookMatcherGroup]
-	PostToolUse?:      [...#AgyHookMatcherGroup]
-	SessionStart?:     [...#AgyHookMatcherGroup]
-	Stop?:             [...#AgyHookMatcherGroup]
-	UserPromptSubmit?: [...#AgyHookMatcherGroup]
+	enabled?:        bool
+	SessionStart?:   [...#AgyHookCommand]
+	PreInvocation?:  [...#AgyHookCommand]
+	PostInvocation?: [...#AgyHookCommand]
+	PreToolUse?:     [...#AgyHookMatcherGroup]
+	PostToolUse?:    [...#AgyHookMatcherGroup]
+	Stop?:           [...#AgyHookCommand]
 }
 
 #AgyHooksConfig: {
 	[string]: #AgyHookEntry
+}
+
+// Strict native Antigravity hook stdout contracts (camelCase protojson).
+#PreToolUseDecision: "allow" | "deny" | "ask" | "force_ask"
+
+#PreToolUseOutput: #{
+	decision?:            #PreToolUseDecision
+	reason?:              string
+	permissionOverrides?: [...string]
+	overwrite?:           {...}
+}
+
+#PostToolUseOutput: #{
+	overwriteResult?: string
+}
+
+#InjectStep:
+	#{systemMessage: #{systemMessage: string, metadata?: {...}}} |
+		#{userMessage: string} |
+		#{errorMessage: #{userMessage: string}}
+
+#PreInvocationOutput: #{
+	injectSteps?:         [...#InjectStep]
+	terminationBehavior?: "" | "terminate"
+}
+
+#PostInvocationOutput: #{
+	injectSteps?:         [...#InjectStep]
+	terminationBehavior?: "" | "force_continue" | "terminate"
+}
+
+#StopOutput: #{
+	decision: string & !=""
+	reason?:  string
 }
 
 #AgyMCPServer: #{

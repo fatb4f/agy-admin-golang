@@ -1,6 +1,66 @@
-# agy-admin-golang — Weaver → CUE (v0.18.1) Stack Registry
+# agy-admin — Antigravity Agent Plugin & Weaver → CUE (v0.18.1) Stack Registry
 
-This repository defines the **Weaver-first → CUE unification** contract pipeline for `github.com/agy-admin/agy-admin-go@v0` (`contracts/registry.cue` **v0.0.5**). OpenTelemetry Weaver resolves, validates, and packages the semantic convention graph *once*, projects it directly into `cue.mod/gen/otel_semconv/semconv_gen.cue`, and CUE unifies those telemetry contracts with Go SDK and JSON Schema projections under `cue vet -c`.
+This repository ships **`agy-admin`**, a native **Antigravity Agent Plugin** (`plugin.json`, `hooks.json`, `agents/agy-admin.md`, `rules/AGENTS.md`, `skills/`, and the Go CLI/hook binary `cmd/agy-admin`) backed by the **Weaver-first → CUE unification** contract pipeline for `github.com/agy-admin/agy-admin-go@v0` (`contracts/registry.cue` **v0.0.5**).
+
+Instead of cross-repo hook projection (e.g., copying `.agents/hooks.json` and `swarm_guard.py` from `dotfiles/swarm.cue` into each repository), install `agy-admin` once and tune target projects locally via `<workspace>/.agents/agy-admin.{cue,json}` or `<workspace>/.admin/contracts/agy/swarm/profile.cue`.
+
+## Installing `agy-admin` into Other Projects
+
+### 1. Global Install (Applies Across All Workspaces)
+
+```bash
+# From a local clone (builds/installs the Go CLI and registers the plugin)
+just install-plugin
+
+# Or directly via Antigravity CLI from a local path or GitHub URL
+agy plugin install /path/to/agy-admin-golang
+agy plugin install https://github.com/fatb4f/agy-admin-golang
+```
+
+Hooks automatically resolve each workspace's local policy overlay from `cwd` / `workspacePaths` and cache the compiled Go binary in `$PLUGIN_DATA/bin/agy-admin` on first run if `agy-admin` is not already pre-built.
+
+### 2. Workspace-Scoped Install (Single Target Project)
+
+Register this repository inside a target project's `.agents/plugins.json`:
+
+```json
+{
+  "entries": [
+    {
+      "path": "/path/to/parent-dir-containing-agy-admin-golang",
+      "include_only": ["agy-admin-golang"]
+    }
+  ]
+}
+```
+
+Or copy/install the plugin directory under `<target-project>/.agents/plugins/agy-admin/`.
+
+### 3. Selecting the Bundled Main Agent & Tuning Per-Project Policy
+
+* Start a session with the bundled governance agent: `agy --agent agy-admin`
+* Create `<target-project>/.agents/agy-admin.cue` (highest precedence), `.agents/agy-admin.json`, or keep an existing `.admin/contracts/agy/swarm/profile.cue` (`profile.guardPolicy` is discovered automatically):
+
+```cue
+// <target-project>/.agents/agy-admin.cue
+maxSwarmSteps: 120
+gdriveMode:    "readonly-only"
+blockedCommands: [
+	{
+		id:       "no-force-push"
+		pattern:  "git\\s+push\\b.*(--force|-f\\b)"
+		decision: "deny"
+		reason:   "Force pushes are disallowed in this workspace."
+	},
+]
+```
+
+* Verify any project's policy overlay fail-closed:
+
+```bash
+agy-admin policy check --workspace /path/to/target-project
+agy-admin policy show --workspace /path/to/target-project
+```
 
 ## Architecture & Four-Stage Flow
 
@@ -32,17 +92,24 @@ Stage 4: Go Runtime Evaluation (cue_go_api / pkg/guard)
 
 | Path | Purpose |
 | --- | --- |
+| `plugin.json` / `hooks.json` | Native Antigravity Agent Plugin manifest (Draft 2020-12) and lifecycle hooks (`PreInvocation`, `PreToolUse`, `Stop`), projected from `contracts/agy/plugin_manifest.cue` and verified by `integrity.cue` + `agy plugin validate --strict .`. |
+| `agents/agy-admin.md` | Bundled `mainAgent: true` / `subagent: true` governance agent (`agy --agent agy-admin`). |
+| `rules/AGENTS.md` | Always-on plugin governance rules (CUE v0.18.1 authority, per-workspace policy overlays, swarm discipline, redaction). |
+| `skills/{agy-admin-policy,agy-admin-gates}/` | Progressive-disclosure skills for managing per-workspace guard overlays and running embedded CUE contract gates. |
+| `cmd/agy-admin/` & `scripts/agy-admin-hook.sh` | Go CLI (`hook`, `policy`, `guard`, `version`) with embedded CUE contracts (`embed.go`) and fail-closed hook launcher (`PLUGIN_DATA` cached build). |
+| `pkg/hookguard/` | Go runtime hook engine (`PreInvocation`, `PreToolUse`, `Stop`), shell-segment `gdrive mutate` + regex command guard, POSIX-flocked ledger, and cached CUE/JSON per-workspace policy resolver. |
+| `contracts/agy/{swarm_guard,plugin_manifest}.cue` | Authoritative `#SwarmGuardPolicy`, `#WorkspacePolicyOverlay`, `mergeGuardPolicy`, `pluginManifest`, and `pluginHooks` contracts. |
 | `contracts/registry.cue` | Unified v0.0.5 registry covering all 10 domains (`git`, `github`, `gh`, `cue`, `cue_go_api`, `otel`, `weaver`, `genai`, `agy_cli`, `agy_desktop`), `cueExperiments`, and derived views (`allGoSubPackages`, `allJsonSchemas`, `allWeaverUpstreams`). |
 | `scripts/weaver_resolve_and_check.rs` | RFC 3502 `cargo +nightly -Zscript` (`---` frontmatter) bridge matching `#WeaverBridgeRequest` / `#WeaverBridgeResponse`; executes `weaver registry check --v2`, `package --v2`, and `generate --v2`. |
 | `semconv/model/manifest.yaml` | Local `agy.*` Weaver V2 registry definition manifest (`file_format: definition_manifest/2.0`) declaring `semantic-conventions-genai` as its single direct dependency. Isolated under `model/` so `weaver` does not parse `semconv/templates/**/*.yaml` as semconv YAML. |
 | `semconv/templates/registry/cue/` | Weaver Forge config (`weaver.yaml`) and MiniJinja template (`semconv.cue.j2`) emitting `semconv_gen.cue`. |
 | `contracts/agy/telemetry_contracts.cue` | CUE v0.18.1 policy and function-contract layer unifying Weaver-generated semconv types with `agy` runtime rules. |
-| `contracts/agy/manual_schemas.cue` | Closed `#{...}` CUE definitions for Antigravity config and CLI JSON payloads (`sidecar.json`, `config.json`, `hooks.json`, `mcp_config.json`, headless JSON/NDJSON). |
+| `contracts/agy/manual_schemas.cue` | Closed `#{...}` CUE definitions for Antigravity config, native hook I/O protojson contracts, and CLI JSON payloads (`sidecar.json`, `config.json`, `hooks.json`, `mcp_config.json`, headless JSON/NDJSON). |
 | `contracts/agy/runtime_policy.cue` | `@experiment(functions, openlists, try, shortcircuit)` dual MCP path check, Desktop-only sidecar admission gate, and OTel resource bindings. |
 | `contracts/common/weaver_bridge.cue` | `#WeaverBridgeRequest` / `#WeaverBridgeResponse` contract schemas and exported `defaultBridgeRequest`. |
-| `integrity.cue` | Module-root `@extern(embed)` cross-artifact referential integrity check (`contracts/registry.cue` ↔ `semconv/model/manifest.yaml` ↔ `weaver.yaml`). |
-| `pkg/guard/{loader,weaver_eval}.go` | Native `load.Config.FS` loader (`embed.FS` / `fs.FS`) and Go bridge validating requests/responses around `cargo +nightly -Zscript`. |
-| `justfile` | Task runner driving `just check`, `just vet`, `just show-sync`, `just test`, `just sync-go`, `just sync-json-schemas`, `just weaver-gen`, and `just weaver-diff`. |
+| `integrity.cue` | Module-root `@extern(embed)` cross-artifact referential integrity check (`contracts/registry.cue` ↔ `semconv/model/manifest.yaml` ↔ `weaver.yaml`, plus `plugin.json` ↔ `upstream.#agy_cli_plugin_schema` ↔ `agy.pluginManifest` and `hooks.json` ↔ `agy.pluginHooks`). |
+| `pkg/guard/{loader,weaver_eval,seed_guard}.go` | Native `load.Config.FS` loader (`embed.FS` / `fs.FS`), Weaver bridge validator, and fail-closed worktree/implementation/CI/span evaluators. |
+| `justfile` | Task runner driving `just check`, `just vet`, `just test`, `just plugin-validate`, `just plugin-gen`, `just build`, `just install-plugin`, `just show-sync`, `just sync-go`, `just sync-json-schemas`, `just weaver-gen`, and `just weaver-diff`. |
 
 ## Stage 1: Weaver Registry Manifest
 

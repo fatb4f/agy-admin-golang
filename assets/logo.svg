@@ -1,0 +1,18 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 128 128" width="128" height="128" role="img" aria-label="AGY Admin">
+  <defs>
+    <linearGradient id="shieldGrad" x1="16" y1="14" x2="112" y2="114" gradientUnits="userSpaceOnUse">
+      <stop offset="0%" stop-color="#1d4ed8"/>
+      <stop offset="100%" stop-color="#0f766e"/>
+    </linearGradient>
+  </defs>
+  <!-- 1:1 square with ~10% transparent padding, legible on both light and dark themes -->
+  <path d="M64 14L108 30V62C108 88 89 107 64 114C39 107 20 88 20 62V30L64 14Z"
+        fill="url(#shieldGrad)" stroke="#e2e8f0" stroke-width="3" stroke-linejoin="round"/>
+  <!-- Lattice diamond representing CUE unification and fail-closed gates -->
+  <path d="M64 34L86 58L64 82L42 58Z"
+        fill="none" stroke="#f8fafc" stroke-width="5" stroke-linejoin="round"/>
+  <path d="M64 34V82M42 58H86"
+        stroke="#99f6e4" stroke-width="3" stroke-linecap="round"/>
+  <circle cx="64" cy="58" r="7" fill="#f8fafc"/>
+  <path d="M52 93H76" stroke="#ccfbf1" stroke-width="4" stroke-linecap="round"/>
+</svg>
