@@ -209,6 +209,22 @@ import (
 	expectedContractPackage: #NonEmptyString
 }
 
+#WorkflowMetadataLink: #{
+	conversationId:    #NonEmptyString
+	surface:           agy.#Surface
+	promptDigest:      #SHA256Digest
+	milestoneNumber:   int & >0
+	parentIssueNumber: int & >0
+	subIssueNumber?:   int & >0
+	seedId:            #NonEmptyString
+	worktreeRole:      #WorktreeRole
+	worktreeBranch:    #WorktreeBranch
+	baseRef:           #NonEmptyString
+	baseCommit:        #CommitOID
+	headCommit:        #CommitOID
+	prNumber:          int & >0
+}
+
 #SpanCheckVerdict: #{
 	ok:         bool
 	violations: [...string]
@@ -275,6 +291,158 @@ validateStageSpans: #ValidateStageSpansFn & (func(
 		},
 	]
 	let _all = list.Concat([_convViolations, _surfaceViolations])
+	violations: _all
+	ok:         len(_all) == 0
+})
+
+#ValidateStageSpanLinksFn: func(
+	spans: [...#StageSpanRecord],
+	link: #WorkflowMetadataLink,
+) -> #SpanCheckVerdict
+
+validateStageSpanLinks: #ValidateStageSpanLinksFn & (func(
+	spans: [...#StageSpanRecord],
+	link: #WorkflowMetadataLink,
+) -> #SpanCheckVerdict: {
+	let _baseRes = validateStageSpans(spans, link.conversationId, link.surface)
+	let _hasSubIssue = {
+		try {
+			_s: link.subIssueNumber?
+			v:  _s != _|_
+		}
+		v: *false | bool
+	}.v
+	let _expectedIssueNumber = {
+		if _hasSubIssue {
+			link.subIssueNumber
+		}
+		if !_hasSubIssue {
+			link.parentIssueNumber
+		}
+	}
+	let _linkViolations = [
+		for rec in spans
+		if rec.stage == "conversation" && rec.span.attributes["agy.conversation.prompt_digest"] != link.promptDigest {
+			"stage span 'conversation' agy.conversation.prompt_digest does not match workflow promptDigest"
+		},
+		for rec in spans
+		if rec.stage == "milestone" && rec.span.attributes["agy.workflow.milestone_number"] != link.milestoneNumber {
+			"stage span 'milestone' agy.workflow.milestone_number does not match planning milestone #\(link.milestoneNumber)"
+		},
+		for rec in spans
+		if rec.stage == "parent_issue" &&
+			(rec.span.attributes["agy.workflow.milestone_number"] != link.milestoneNumber ||
+				rec.span.attributes["agy.workflow.issue_number"] != link.parentIssueNumber) {
+			"stage span 'parent_issue' does not match milestone #\(link.milestoneNumber) / parent issue #\(link.parentIssueNumber)"
+		},
+		for rec in spans
+		if rec.stage == "sub_issue" && rec.span.attributes["agy.workflow.parent_issue_number"] != link.parentIssueNumber {
+			"stage span 'sub_issue' agy.workflow.parent_issue_number does not match parent issue #\(link.parentIssueNumber)"
+		},
+		for rec in spans
+		if rec.stage == "sub_issue" && _hasSubIssue && rec.span.attributes["agy.workflow.issue_number"] != link.subIssueNumber {
+			"stage span 'sub_issue' agy.workflow.issue_number does not match active sub-issue #\(link.subIssueNumber)"
+		},
+		for rec in spans
+		if rec.stage == "sub_issue" && {
+			try {
+				_m: rec.span.attributes["agy.workflow.milestone_number"]?
+				v:  _m != _|_ && _m != link.milestoneNumber
+			}
+			v: *false | bool
+		}.v {
+			"stage span 'sub_issue' agy.workflow.milestone_number does not match planning milestone #\(link.milestoneNumber)"
+		},
+		for rec in spans
+		if rec.stage == "worktree" &&
+			(rec.span.attributes["agy.worktree.seed_id"] != link.seedId ||
+				rec.span.attributes["agy.worktree.role"] != link.worktreeRole ||
+				rec.span.attributes["agy.worktree.branch"] != link.worktreeBranch ||
+				rec.span.attributes["agy.worktree.base_commit"] != link.baseCommit) {
+			"stage span 'worktree' does not match worktree seed '\(link.seedId)' / branch '\(link.worktreeBranch)' / baseCommit"
+		},
+		for rec in spans
+		if rec.stage == "worktree" && {
+			try {
+				_r: rec.span.attributes["agy.worktree.base_ref_name"]?
+				v:  _r != _|_ && _r != link.baseRef
+			}
+			v: *false | bool
+		}.v {
+			"stage span 'worktree' agy.worktree.base_ref_name does not match seed.baseRef '\(link.baseRef)'"
+		},
+		for rec in spans
+		if rec.stage == "worktree" && {
+			try {
+				_m: rec.span.attributes["agy.workflow.milestone_number"]?
+				v:  _m != _|_ && _m != link.milestoneNumber
+			}
+			v: *false | bool
+		}.v {
+			"stage span 'worktree' agy.workflow.milestone_number does not match planning milestone #\(link.milestoneNumber)"
+		},
+		for rec in spans
+		if rec.stage == "worktree" && {
+			try {
+				_p: rec.span.attributes["agy.workflow.parent_issue_number"]?
+				v:  _p != _|_ && _p != link.parentIssueNumber
+			}
+			v: *false | bool
+		}.v {
+			"stage span 'worktree' agy.workflow.parent_issue_number does not match parent issue #\(link.parentIssueNumber)"
+		},
+		for rec in spans
+		if rec.stage == "worktree" && {
+			try {
+				_i: rec.span.attributes["agy.workflow.issue_number"]?
+				v:  _i != _|_ && _i != _expectedIssueNumber
+			}
+			v: *false | bool
+		}.v {
+			"stage span 'worktree' agy.workflow.issue_number does not match owning issue #\(_expectedIssueNumber)"
+		},
+		for rec in spans
+		if rec.stage == "pull_request" &&
+			(rec.span.attributes["agy.workflow.pr_number"] != link.prNumber ||
+				rec.span.attributes["agy.workflow.head_commit"] != link.headCommit) {
+			"stage span 'pull_request' does not match PR #\(link.prNumber) / headCommit"
+		},
+		for rec in spans
+		if rec.stage == "pull_request" && {
+			try {
+				_i: rec.span.attributes["agy.workflow.issue_number"]?
+				v:  _i != _|_ && _i != _expectedIssueNumber
+			}
+			v: *false | bool
+		}.v {
+			"stage span 'pull_request' agy.workflow.issue_number does not match owning issue #\(_expectedIssueNumber)"
+		},
+		for rec in spans
+		if rec.stage == "ci_checks" && rec.span.attributes["agy.workflow.head_commit"] != link.headCommit {
+			"stage span 'ci_checks' agy.workflow.head_commit does not match workflow headCommit"
+		},
+		for rec in spans
+		if rec.stage == "ci_checks" && {
+			try {
+				_p: rec.span.attributes["agy.workflow.pr_number"]?
+				v:  _p != _|_ && _p != link.prNumber
+			}
+			v: *false | bool
+		}.v {
+			"stage span 'ci_checks' agy.workflow.pr_number does not match PR #\(link.prNumber)"
+		},
+		for rec in spans
+		if rec.stage == "cleanup" && {
+			try {
+				_b: rec.span.attributes["agy.worktree.branch"]?
+				v:  _b != _|_ && _b != link.worktreeBranch
+			}
+			v: *false | bool
+		}.v {
+			"stage span 'cleanup' agy.worktree.branch does not match worktree branch '\(link.worktreeBranch)'"
+		},
+	]
+	let _all = list.Concat([_baseRes.violations, _linkViolations])
 	violations: _all
 	ok:         len(_all) == 0
 })
@@ -469,6 +637,38 @@ _validAllStageSpans: [...#StageSpanRecord] & [
 ]
 
 _validStageSpansCheck: validateStageSpans(_validAllStageSpans, "conv-tel-001", "cli") & {ok: true, violations: []}
+
+_validStageSpanLinksCheck: validateStageSpanLinks(_validAllStageSpans, {
+	conversationId:    "conv-tel-001"
+	surface:           "cli"
+	promptDigest:      _sampleDigest
+	milestoneNumber:   1
+	parentIssueNumber: 42
+	subIssueNumber:    43
+	seedId:            "seed-feature-042"
+	worktreeRole:      "feature"
+	worktreeBranch:    "feat/basic-workflow"
+	baseRef:           "refs/heads/integration/main"
+	baseCommit:        _sampleBaseCommit
+	headCommit:        _sampleHeadCommit
+	prNumber:          101
+}) & {ok: true, violations: []}
+
+_mismatchedMilestoneLinkRejected: validateStageSpanLinks(_validAllStageSpans, {
+	conversationId:    "conv-tel-001"
+	surface:           "cli"
+	promptDigest:      _sampleDigest
+	milestoneNumber:   99
+	parentIssueNumber: 42
+	subIssueNumber:    43
+	seedId:            "seed-feature-042"
+	worktreeRole:      "feature"
+	worktreeBranch:    "feat/basic-workflow"
+	baseRef:           "refs/heads/integration/main"
+	baseCommit:        _sampleBaseCommit
+	headCommit:        _sampleHeadCommit
+	prNumber:          101
+}) & {ok: false}
 
 _sampleContractSpan: #WorkflowContractSpan & {
 	spanName: "agy.contract.validate contracts/basic_workflow"

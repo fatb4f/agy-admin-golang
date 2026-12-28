@@ -71,6 +71,12 @@ attributes:
     stability: development
     examples: ["integration/main", "feat/seed-pipeline-contracts"]
 
+  - key: agy.worktree.base_ref_name
+    type: string
+    brief: Source Git ref name from which the worktree was created (refs/heads/main for integration, refs/heads/integration/main for worker trees).
+    stability: development
+    examples: ["refs/heads/main", "refs/heads/integration/main"]
+
   - key: agy.worktree.base_commit
     type: string
     brief: Pinned 40-character hexadecimal Git base commit OID.
@@ -346,7 +352,7 @@ spans:
       note: Span name describing the basic workflow Git worktree provisioning stage.
     kind: internal
     stability: development
-    brief: Provisions or validates an isolated Git worktree for implementing a workflow issue.
+    brief: Provisions or validates an isolated Git worktree (integration from main HEAD, or worker from integration/main HEAD) linked to GitHub milestone/issue metadata.
     attributes:
       - ref: agy.surface
         requirement_level: required
@@ -364,7 +370,15 @@ spans:
         requirement_level: required
       - ref: agy.worktree.locked
         requirement_level: required
+      - ref: agy.worktree.base_ref_name
+        requirement_level: recommended
       - ref: agy.worktree.storage
+        requirement_level: recommended
+      - ref: agy.workflow.milestone_number
+        requirement_level: recommended
+      - ref: agy.workflow.parent_issue_number
+        requirement_level: recommended
+      - ref: agy.workflow.issue_number
         requirement_level: recommended
       - ref: agy.workflow.run_id
         requirement_level: recommended
@@ -376,7 +390,7 @@ spans:
       note: Span name describing the basic workflow pull request stage.
     kind: internal
     stability: development
-    brief: Opens or updates a GitHub pull request targeting main for the workflow change.
+    brief: Opens or updates a GitHub pull request (worker sub-issue PR targeting integration/main, or integration parent-issue PR targeting main).
     attributes:
       - ref: agy.surface
         requirement_level: required
@@ -388,6 +402,10 @@ spans:
         requirement_level: required
       - ref: agy.workflow.head_commit
         requirement_level: required
+      - ref: agy.workflow.milestone_number
+        requirement_level: recommended
+      - ref: agy.workflow.parent_issue_number
+        requirement_level: recommended
       - ref: agy.workflow.issue_number
         requirement_level: recommended
       - ref: agy.workflow.run_id

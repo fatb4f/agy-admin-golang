@@ -51,6 +51,8 @@ package otel_semconv
 
 	"agy.worktree.base_commit": "agy.worktree.base_commit"
 
+	"agy.worktree.base_ref_name": "agy.worktree.base_ref_name"
+
 	"agy.worktree.branch": "agy.worktree.branch"
 
 	"agy.worktree.locked": "agy.worktree.locked"
@@ -2248,6 +2250,8 @@ package otel_semconv
 	"agy.workflow.stage"?: "conversation" | "milestone" | "parent_issue" | "sub_issue" | "worktree" | "pull_request" | "ci_checks" | "cleanup"
 
 	"agy.worktree.base_commit"?: string
+
+	"agy.worktree.base_ref_name"?: string
 
 	"agy.worktree.branch"?: string
 

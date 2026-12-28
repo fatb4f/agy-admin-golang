@@ -192,11 +192,17 @@ _createdWorktreePathPattern: "^(/(home|Users)/[a-zA-Z0-9._-]+|/root|~)/src/workt
 	promptDigest:   string & =~"^[0-9a-f]{64}$"
 }
 
+#SeedBaseRef:
+	"refs/heads/main" |
+		"refs/remotes/origin/main" |
+		"refs/heads/integration/main" |
+		"refs/remotes/origin/integration/main"
+
 #SyntheticHeadSeed: #{
 	seedId:       string & =~"^[a-z0-9][a-z0-9_-]{2,63}$"
 	conversation: #SeedConversationRef
 	repository:   string & =~"^https://github\\.com/[a-zA-Z0-9_.-]+/[a-zA-Z0-9_.-]+(\\.git)?$"
-	baseRef:      "refs/heads/main" | "refs/remotes/origin/main"
+	baseRef:      #SeedBaseRef
 	baseCommit:   #CommitOID
 	targetRole:   #WorktreeRole
 	targetBranch: #WorktreeBranch
@@ -346,6 +352,10 @@ defaultWorktreeHygienePolicy: #WorktreeHygienePolicy & {
 
 admitSeed: #AdmitSeedFn & (func(seed: #SyntheticHeadSeed, policy: #TreePolicy) -> #SeedAdmissionVerdict: {
 	let _treeRes = validateTree(seed.treeSnapshot, policy)
+	let _isMainBase = seed.baseRef == "refs/heads/main" || seed.baseRef == "refs/remotes/origin/main"
+	let _isIntegrationBase = seed.baseRef == "refs/heads/integration/main" || seed.baseRef == "refs/remotes/origin/integration/main"
+	let _isWorkerRole = seed.targetRole == "feature" || seed.targetRole == "test"
+
 	let _pinViolations = [
 		if seed.treeSnapshot.commitOID != seed.baseCommit {
 			"treeSnapshot.commitOID does not match pinned baseCommit"
@@ -357,6 +367,12 @@ admitSeed: #AdmitSeedFn & (func(seed: #SyntheticHeadSeed, policy: #TreePolicy) -
 		},
 	]
 	let _integrationViolations = [
+		if seed.targetRole == "integration" && !_isMainBase {
+			"integration worktree must be seeded from 'refs/heads/main' or 'refs/remotes/origin/main'"
+		},
+		if seed.targetRole == "seed" && !_isMainBase {
+			"seed worktree must be seeded from 'refs/heads/main' or 'refs/remotes/origin/main'"
+		},
 		if seed.targetRole == "integration" && seed.targetBranch != "integration/main" {
 			"integration worktree must target branch 'integration/main'"
 		},
@@ -364,9 +380,15 @@ admitSeed: #AdmitSeedFn & (func(seed: #SyntheticHeadSeed, policy: #TreePolicy) -
 			"integration/main worktree must be locked"
 		},
 	]
-	let _featureViolations = [
-		if seed.targetRole == "feature" && seed.targetBranch == "integration/main" {
-			"feature worktree must not check out 'integration/main' directly"
+	let _workerViolations = [
+		if _isWorkerRole && !_isIntegrationBase {
+			"worker worktree (role '\(seed.targetRole)') must be created from 'refs/heads/integration/main' or 'refs/remotes/origin/integration/main'"
+		},
+		if _isWorkerRole && seed.targetBranch == "integration/main" {
+			"worker worktree (role '\(seed.targetRole)') must not check out 'integration/main' directly"
+		},
+		if _isWorkerRole && seed.locked {
+			"worker worktree (role '\(seed.targetRole)') must not be locked so it can be pruned after merge"
 		},
 	]
 	let _all = list.Concat([
@@ -374,7 +396,7 @@ admitSeed: #AdmitSeedFn & (func(seed: #SyntheticHeadSeed, policy: #TreePolicy) -
 		_pinViolations,
 		_refViolations,
 		_integrationViolations,
-		_featureViolations,
+		_workerViolations,
 	])
 	violations: _all
 	admitted:   len(_all) == 0
@@ -502,6 +524,16 @@ _baseTree: {
 	]
 }
 
+_integrationBaseTree: {
+	repo:      "https://github.com/fatb4f/agy-admin-golang.git"
+	ref:       "refs/heads/integration/main"
+	commitOID: _sampleWorktreeCommit
+	entries: [
+		{path: "contracts/basic_workflow/git_worktree/fragment.cue", kind: "file", mode: "0644"},
+		{path: "semconv/model/agy.yaml", kind: "file", mode: "0644"},
+	]
+}
+
 _validIntegrationSeed: admitSeed({
 	seedId: "seed-integration-main"
 	conversation: {
@@ -520,6 +552,24 @@ _validIntegrationSeed: admitSeed({
 	storage:      "filesystem"
 	treeSnapshot: _baseTree
 }, defaultAgyTreePolicy) & {admitted: true, violations: []}
+
+_integrationFromIntegrationRejected: admitSeed({
+	seedId: "seed-integration-bad-base"
+	conversation: {
+		conversationId: "conv-001b"
+		surface:        "cli"
+		promptDigest:   _sampleDigest
+	}
+	repository:   "https://github.com/fatb4f/agy-admin-golang.git"
+	baseRef:      "refs/heads/integration/main"
+	baseCommit:   _sampleWorktreeCommit
+	targetRole:   "integration"
+	targetBranch: "integration/main"
+	worktreePath: "/home/dev/src/worktrees/agy-admin-golang/integration-main"
+	locked:       true
+	storage:      "filesystem"
+	treeSnapshot: _integrationBaseTree
+}, defaultAgyTreePolicy) & {admitted: false}
 
 _unlockedIntegrationRejected: admitSeed({
 	seedId: "seed-integration-unlocked"
@@ -546,13 +596,52 @@ _pinMismatchRejected: admitSeed({
 		promptDigest:   _sampleDigest
 	}
 	repository:   "https://github.com/fatb4f/agy-admin-golang.git"
-	baseRef:      "refs/heads/main"
+	baseRef:      "refs/heads/integration/main"
 	baseCommit:   "1111111111111111111111111111111111111111"
 	targetRole:   "feature"
 	targetBranch: "feat/seed-pipeline-contracts"
 	worktreePath: "/home/dev/src/worktrees/agy-admin-golang/feat-seed-pipeline-contracts"
 	locked:       false
+	treeSnapshot: _integrationBaseTree
+}, defaultAgyTreePolicy) & {admitted: false}
+
+_workerFromMainRejected: admitSeed({
+	seedId: "seed-feature-from-main"
+	conversation: {
+		conversationId: "conv-003b"
+		surface:        "cli"
+		promptDigest:   _sampleDigest
+	}
+	repository:   "https://github.com/fatb4f/agy-admin-golang.git"
+	baseRef:      "refs/heads/main"
+	baseCommit:   _sampleWorktreeCommit
+	targetRole:   "feature"
+	targetBranch: "feat/seed-pipeline-contracts"
+	worktreePath: "/home/dev/src/worktrees/agy-admin-golang/feat-seed-pipeline-contracts"
+	locked:       false
 	treeSnapshot: _baseTree
+}, defaultAgyTreePolicy) & {
+	admitted: false
+	violations: [
+		"worker worktree (role 'feature') must be created from 'refs/heads/integration/main' or 'refs/remotes/origin/integration/main'",
+	]
+}
+
+_lockedWorkerSeedRejected: admitSeed({
+	seedId: "seed-feature-locked"
+	conversation: {
+		conversationId: "conv-003c"
+		surface:        "cli"
+		promptDigest:   _sampleDigest
+	}
+	repository:   "https://github.com/fatb4f/agy-admin-golang.git"
+	baseRef:      "refs/heads/integration/main"
+	baseCommit:   _sampleWorktreeCommit
+	targetRole:   "feature"
+	targetBranch: "feat/seed-pipeline-contracts"
+	worktreePath: "/home/dev/src/worktrees/agy-admin-golang/feat-seed-pipeline-contracts"
+	locked:       true
+	treeSnapshot: _integrationBaseTree
 }, defaultAgyTreePolicy) & {admitted: false}
 
 _validFeatureSeed: admitSeed({
@@ -563,14 +652,14 @@ _validFeatureSeed: admitSeed({
 		promptDigest:   _sampleDigest
 	}
 	repository:   "https://github.com/fatb4f/agy-admin-golang.git"
-	baseRef:      "refs/heads/main"
+	baseRef:      "refs/heads/integration/main"
 	baseCommit:   _sampleWorktreeCommit
 	targetRole:   "feature"
 	targetBranch: "feat/seed-pipeline-contracts"
 	worktreePath: "/home/dev/src/worktrees/agy-admin-golang/feat-seed-pipeline-contracts"
 	locked:       false
 	storage:      "memory"
-	treeSnapshot: _baseTree
+	treeSnapshot: _integrationBaseTree
 }, defaultAgyTreePolicy) & {admitted: true, violations: []}
 
 _tildeSeedPathValid: admitSeed({
@@ -581,14 +670,14 @@ _tildeSeedPathValid: admitSeed({
 		promptDigest:   _sampleDigest
 	}
 	repository:   "https://github.com/fatb4f/agy-admin-golang.git"
-	baseRef:      "refs/heads/main"
+	baseRef:      "refs/heads/integration/main"
 	baseCommit:   _sampleWorktreeCommit
 	targetRole:   "feature"
 	targetBranch: "feat/tilde-worktree-root"
 	worktreePath: "~/src/worktrees/agy-admin-golang/feat-tilde"
 	locked:       false
 	storage:      "filesystem"
-	treeSnapshot: _baseTree
+	treeSnapshot: _integrationBaseTree
 }, defaultAgyTreePolicy) & {admitted: true, violations: []}
 
 _validPromotionGate: #IntegrationPromotionGate & {

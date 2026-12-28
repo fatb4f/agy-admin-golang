@@ -543,13 +543,34 @@ result: admitSeed(seed, policy)
 			seedId: "seed-pin-bad"
 			conversation: {conversationId: "c3", surface: "cli", promptDigest: "`+sampleDigest+`"}
 			repository: "https://github.com/fatb4f/agy-admin-golang.git"
-			baseRef: "refs/heads/main"
+			baseRef: "refs/heads/integration/main"
 			baseCommit: "1111111111111111111111111111111111111111"
 			targetRole: "feature"
 			targetBranch: "feat/seed-pipeline-contracts"
 			worktreePath: "/home/dev/src/worktrees/agy-admin-golang/feat-seed"
 			locked: false
 			storage: "memory"
+			treeSnapshot: {
+				repo: "https://github.com/fatb4f/agy-admin-golang.git"
+				ref: "refs/heads/integration/main"
+				commitOID: "`+sampleCommit+`"
+				entries: [{path: "go.mod", kind: "file"}]
+			}
+		}`, false)
+	})
+
+	t.Run("worker_seeded_from_main_rejected", func(t *testing.T) {
+		checkAdmit(t, `{
+			seedId: "seed-worker-main"
+			conversation: {conversationId: "c3b", surface: "cli", promptDigest: "`+sampleDigest+`"}
+			repository: "https://github.com/fatb4f/agy-admin-golang.git"
+			baseRef: "refs/heads/main"
+			baseCommit: "`+sampleCommit+`"
+			targetRole: "feature"
+			targetBranch: "feat/seed-pipeline-contracts"
+			worktreePath: "/home/dev/src/worktrees/agy-admin-golang/feat-seed"
+			locked: false
+			storage: "filesystem"
 			treeSnapshot: {
 				repo: "https://github.com/fatb4f/agy-admin-golang.git"
 				ref: "refs/heads/main"
@@ -564,7 +585,7 @@ result: admitSeed(seed, policy)
 			seedId: "seed-bad-root"
 			conversation: {conversationId: "c4", surface: "desktop", promptDigest: "`+sampleDigest+`"}
 			repository: "https://github.com/fatb4f/agy-admin-golang.git"
-			baseRef: "refs/heads/main"
+			baseRef: "refs/heads/integration/main"
 			baseCommit: "`+sampleCommit+`"
 			targetRole: "feature"
 			targetBranch: "feat/seed-pipeline-contracts"
@@ -573,7 +594,7 @@ result: admitSeed(seed, policy)
 			storage: "filesystem"
 			treeSnapshot: {
 				repo: "https://github.com/fatb4f/agy-admin-golang.git"
-				ref: "refs/heads/main"
+				ref: "refs/heads/integration/main"
 				commitOID: "`+sampleCommit+`"
 				entries: [{path: "tmp/leak.txt", kind: "file"}]
 			}
@@ -585,7 +606,7 @@ result: admitSeed(seed, policy)
 			seedId: "seed-tilde-path"
 			conversation: {conversationId: "c5", surface: "cli", promptDigest: "` + sampleDigest + `"}
 			repository: "https://github.com/fatb4f/agy-admin-golang.git"
-			baseRef: "refs/heads/main"
+			baseRef: "refs/heads/integration/main"
 			baseCommit: "` + sampleCommit + `"
 			targetRole: "feature"
 			targetBranch: "feat/seed-pipeline-contracts"
@@ -594,7 +615,7 @@ result: admitSeed(seed, policy)
 			storage: "filesystem"
 			treeSnapshot: {
 				repo: "https://github.com/fatb4f/agy-admin-golang.git"
-				ref: "refs/heads/main"
+				ref: "refs/heads/integration/main"
 				commitOID: "` + sampleCommit + `"
 				entries: [{path: "go.mod", kind: "file"}]
 			}
@@ -619,7 +640,7 @@ result: admitSeed(seed, policy)
 				seedId: "seed-bad-path"
 				conversation: {conversationId: "c6", surface: "cli", promptDigest: "` + sampleDigest + `"}
 				repository: "https://github.com/fatb4f/agy-admin-golang.git"
-				baseRef: "refs/heads/main"
+				baseRef: "refs/heads/integration/main"
 				baseCommit: "` + sampleCommit + `"
 				targetRole: "feature"
 				targetBranch: "feat/seed-pipeline-contracts"
@@ -628,7 +649,7 @@ result: admitSeed(seed, policy)
 				storage: "filesystem"
 				treeSnapshot: {
 					repo: "https://github.com/fatb4f/agy-admin-golang.git"
-					ref: "refs/heads/main"
+					ref: "refs/heads/integration/main"
 					commitOID: "` + sampleCommit + `"
 					entries: [{path: "go.mod", kind: "file"}]
 				}
@@ -824,6 +845,7 @@ func synthBasicWorkflowEnvelope() map[string]any {
 					"milestone": milestone,
 				},
 			},
+			"activeSubIssueNumber": 43,
 			"discussions": []map[string]any{
 				{
 					"discussion": map[string]any{
@@ -845,7 +867,7 @@ func synthBasicWorkflowEnvelope() map[string]any {
 					"promptDigest":   synthDigest,
 				},
 				"repository":   "https://github.com/example-org/example-repo.git",
-				"baseRef":      "refs/heads/main",
+				"baseRef":      "refs/heads/integration/main",
 				"baseCommit":   synthBaseCommit,
 				"targetRole":   "feature",
 				"targetBranch": "feat/domain-contracts",
@@ -854,7 +876,7 @@ func synthBasicWorkflowEnvelope() map[string]any {
 				"storage":      "memory",
 				"treeSnapshot": map[string]any{
 					"repo":      "https://github.com/example-org/example-repo.git",
-					"ref":       "refs/heads/main",
+					"ref":       "refs/heads/integration/main",
 					"commitOID": synthBaseCommit,
 					"entries": []map[string]any{
 						{"path": "contracts/basic_workflow/main.cue", "kind": "file", "mode": "0644"},
@@ -925,7 +947,7 @@ func synthBasicWorkflowEnvelope() map[string]any {
 					"restCreateComment": map[string]any{"body": "Ready for review"},
 				},
 			},
-			"closingIssueNumbers": []int{42},
+			"closingIssueNumbers": []int{43},
 		},
 		"status": "approved",
 		"telemetrySpan": map[string]any{
@@ -1158,6 +1180,19 @@ func TestBasicWorkflowParity(t *testing.T) {
 		}
 		if v.OK || !containsSubstring(v.Violations, "status 'cleaned_up' requires worktree.topology verification") {
 			t.Fatalf("expected cleaned_up topology violation, got %+v", v)
+		}
+	})
+
+	t.Run("worker_closing_parent_issue_rejected", func(t *testing.T) {
+		env := synthBasicWorkflowEnvelope()
+		env["pullRequest"].(map[string]any)["closingIssueNumbers"] = []int{42, 43}
+
+		v, err := g.ValidateBasicWorkflow(mustMarshalJSON(t, env))
+		if err != nil {
+			t.Fatalf("ValidateBasicWorkflow unexpected error: %v", err)
+		}
+		if v.OK || !containsSubstring(v.Violations, "worker PR must not close parent issue #42 directly") {
+			t.Fatalf("expected worker closing parent issue violation, got %+v", v)
 		}
 	})
 

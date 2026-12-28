@@ -36,6 +36,10 @@ func mustJSON(t *testing.T, v any) []byte {
 }
 
 func sampleSeed(role, branch string, locked bool) map[string]any {
+	baseRef := "refs/heads/integration/main"
+	if role == "integration" || role == "seed" {
+		baseRef = "refs/heads/main"
+	}
 	return map[string]any{
 		"seedId": "seed-unit-001",
 		"conversation": map[string]any{
@@ -44,7 +48,7 @@ func sampleSeed(role, branch string, locked bool) map[string]any {
 			"promptDigest":   testDigest,
 		},
 		"repository":   "https://github.com/example-org/example-repo.git",
-		"baseRef":      "refs/heads/main",
+		"baseRef":      baseRef,
 		"baseCommit":   testBaseCommit,
 		"targetRole":   role,
 		"targetBranch": branch,
@@ -53,7 +57,7 @@ func sampleSeed(role, branch string, locked bool) map[string]any {
 		"storage":      "memory",
 		"treeSnapshot": map[string]any{
 			"repo":      "https://github.com/example-org/example-repo.git",
-			"ref":       "refs/heads/main",
+			"ref":       baseRef,
 			"commitOID": testBaseCommit,
 			"entries": []map[string]any{
 				{"path": "contracts/basic_workflow/main.cue", "kind": "file", "mode": "0644"},
@@ -129,6 +133,7 @@ func sampleEnvelope() map[string]any {
 					"milestone": sampleMilestone(),
 				},
 			},
+			"activeSubIssueNumber": 8,
 		},
 		"worktree": map[string]any{
 			"seed": sampleSeed("feature", "feat/unit-guard", false),
@@ -173,7 +178,7 @@ func sampleEnvelope() map[string]any {
 					},
 				},
 			},
-			"closingIssueNumbers": []int{7},
+			"closingIssueNumbers": []int{8},
 		},
 		"status": "approved",
 		"telemetrySpan": map[string]any{
@@ -516,6 +521,31 @@ func TestGuardLoadBasicWorkflowContractsFromFS(t *testing.T) {
 		}
 		if v.OK || len(v.Violations) == 0 {
 			t.Fatalf("expected sub-issue milestone mismatch rejected, got %+v", v)
+		}
+	})
+
+	t.Run("worker_seeded_from_main_rejected", func(t *testing.T) {
+		seed := sampleSeed("feature", "feat/unit-guard", false)
+		seed["baseRef"] = "refs/heads/main"
+		seed["treeSnapshot"].(map[string]any)["ref"] = "refs/heads/main"
+		v, err := g.AdmitWorktreeSeed(mustJSON(t, seed), nil)
+		if err != nil {
+			t.Fatalf("AdmitWorktreeSeed worker from main error: %v", err)
+		}
+		if v.Admitted || len(v.Violations) == 0 {
+			t.Fatalf("expected worker worktree seeded from main to be rejected, got %+v", v)
+		}
+	})
+
+	t.Run("worker_closing_parent_issue_rejected", func(t *testing.T) {
+		env := sampleEnvelope()
+		env["pullRequest"].(map[string]any)["closingIssueNumbers"] = []int{7, 8}
+		v, err := g.ValidateBasicWorkflow(mustJSON(t, env))
+		if err != nil {
+			t.Fatalf("ValidateBasicWorkflow worker closing parent error: %v", err)
+		}
+		if v.OK || len(v.Violations) == 0 {
+			t.Fatalf("expected worker PR closing parent issue directly to be rejected, got %+v", v)
 		}
 	})
 

@@ -103,10 +103,11 @@ defaultPlanningPolicy: #PlanningPolicy & {
 }
 
 #PlanningEnvelope: #{
-	milestone:   #MilestoneSnapshot
-	parentIssue: #IssueSnapshot
-	subIssues:   *[] | [...#IssueSnapshot]
-	discussions: *[] | [...#DiscussionRecord]
+	milestone:             #MilestoneSnapshot
+	parentIssue:           #IssueSnapshot
+	subIssues:             *[] | [...#IssueSnapshot]
+	activeSubIssueNumber?: int & >0
+	discussions:           *[] | [...#DiscussionRecord]
 }
 
 #PlanningVerdict: #{
@@ -390,7 +391,29 @@ validatePlanning: #ValidatePlanningFn & (func(plan: #PlanningEnvelope, policy: #
 		},
 	]
 
-	// 6. Sub-issues summary count bound
+	// 6. Active sub-issue membership (when bound to a worker worktree/PR)
+	let _activeSubViolations = [
+		if {
+			try {
+				_a: plan.activeSubIssueNumber?
+				v:  _a != _|_ && _a == _parent.number
+			}
+			v: *false | bool
+		}.v {
+			"activeSubIssueNumber must not equal parentIssue number #\(_parent.number)"
+		},
+		if {
+			try {
+				_a: plan.activeSubIssueNumber?
+				v:  _a != _|_ && !list.Contains(_subNumbers, _a)
+			}
+			v: *false | bool
+		}.v {
+			"activeSubIssueNumber must reference a declared sub-issue in planning.subIssues"
+		},
+	]
+
+	// 7. Sub-issues summary count bound
 	let _summaryViolations = [
 		if {
 			try {
@@ -404,7 +427,7 @@ validatePlanning: #ValidatePlanningFn & (func(plan: #PlanningEnvelope, policy: #
 		},
 	]
 
-	// 7. Dependency block check when advancing to approved or merged
+	// 8. Dependency block check when advancing to approved or merged
 	let _blockedViolations = [
 		if advancingToApprovedOrMerged && policy.forbidBlockedAdvance && {
 			try {
@@ -434,6 +457,7 @@ validatePlanning: #ValidatePlanningFn & (func(plan: #PlanningEnvelope, policy: #
 		_parentMilestoneViolations,
 		_parentParityViolations,
 		_subIssueViolations,
+		_activeSubViolations,
 		_summaryViolations,
 		_blockedViolations,
 	])

@@ -16,15 +16,15 @@ Use this skill to evaluate payloads against `agy-admin`'s embedded CUE `v0.18.1`
 
 Run `agy-admin guard <subcommand>` (or `../../scripts/agy-admin.sh guard <subcommand>` from this skill directory):
 
-1. **Worktree Seed Admission (`guard seed`)** — Validates `basic_workflow.#SyntheticHeadSeed` and `basic_workflow.#TreePolicy`, then evaluates `basic_workflow.admitSeed` (delegating to `git_worktree.admitSeed`):
+1. **Worktree Seed Admission (`guard seed`)** — Validates `basic_workflow.#SyntheticHeadSeed` and `basic_workflow.#TreePolicy`, then evaluates `basic_workflow.admitSeed` (integration worktree seeded locked from `main` HEAD; worker worktrees seeded unlocked from `integration/main` HEAD):
    ```bash
    agy-admin guard seed --input seed.json [--policy tree-policy.json]
    ```
-2. **Worktree Topology Hygiene (`guard topology`)** — Validates `basic_workflow.#WorktreeTopologySnapshot` and `basic_workflow.#WorktreeHygienePolicy`, then evaluates `basic_workflow.validateWorktreeTopology` (enforcing locked `integration/main`, `~/src/worktrees/*` root, and immediate post-merge worker pruning):
+2. **Worktree Topology Hygiene (`guard topology`)** — Validates `basic_workflow.#WorktreeTopologySnapshot` and `basic_workflow.#WorktreeHygienePolicy`, then evaluates `basic_workflow.validateWorktreeTopology` (enforcing locked `integration/main`, `~/src/worktrees/*` root, and immediate deletion/pruning of worker worktrees merged into `integration/main`):
    ```bash
    agy-admin guard topology --input topology.json [--policy hygiene-policy.json]
    ```
-3. **Basic Workflow Envelope (`guard workflow`)** — Validates `basic_workflow.#BasicWorkflowEnvelope` (conversation execution, required OPEN milestone + parent/sub-issue planning, worktree seed/cleanup topology, PR lifecycle across REST/GraphQL/`gh` CLI/`go-gh` schemas, and workflow/stage OTel spans with redaction) and evaluates `basic_workflow.validateBasicWorkflow`:
+3. **Basic Workflow Envelope (`guard workflow`)** — Validates `basic_workflow.#BasicWorkflowEnvelope` (conversation execution, required OPEN milestone where `integration/main` represents the parent issue and each worker worktree/PR from `integration/main` HEAD represents a milestone sub-issue, worktree seed/cleanup topology, PR lifecycle across REST/GraphQL/`gh` CLI/`go-gh` schemas, and workflow/stage OTel spans with redaction) and evaluates `basic_workflow.validateBasicWorkflow`:
    ```bash
    agy-admin guard workflow --input workflow.json
    ```

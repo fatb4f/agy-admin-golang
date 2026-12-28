@@ -231,6 +231,19 @@ func TestCLIVersionPolicyGuardAndHookScript(t *testing.T) {
 				"planning": map[string]any{
 					"milestone":   map[string]any{"graphqlMilestone": milestone},
 					"parentIssue": parent,
+					"subIssues": []map[string]any{
+						{
+							"parentIssueNumber": 12,
+							"graphqlIssue": map[string]any{
+								"id":     "I_cli_002",
+								"number": 13,
+								"state":  "OPEN",
+								"title":  "CLI workflow sub-issue",
+							},
+							"milestone": milestone,
+						},
+					},
+					"activeSubIssueNumber": 13,
 				},
 				"worktree": map[string]any{
 					"seed": map[string]any{
@@ -241,7 +254,7 @@ func TestCLIVersionPolicyGuardAndHookScript(t *testing.T) {
 							"promptDigest":   digest,
 						},
 						"repository":   "https://github.com/example-org/example-repo.git",
-						"baseRef":      "refs/heads/main",
+						"baseRef":      "refs/heads/integration/main",
 						"baseCommit":   baseCommit,
 						"targetRole":   "feature",
 						"targetBranch": "feat/cli-workflow",
@@ -250,7 +263,7 @@ func TestCLIVersionPolicyGuardAndHookScript(t *testing.T) {
 						"storage":      "memory",
 						"treeSnapshot": map[string]any{
 							"repo":      "https://github.com/example-org/example-repo.git",
-							"ref":       "refs/heads/main",
+							"ref":       "refs/heads/integration/main",
 							"commitOID": baseCommit,
 							"entries":   []map[string]any{{"path": "contracts/basic_workflow/main.cue", "kind": "file"}},
 						},
@@ -287,7 +300,7 @@ func TestCLIVersionPolicyGuardAndHookScript(t *testing.T) {
 						"baseRefOid":  baseCommit,
 						"isDraft":     false,
 					},
-					"closingIssueNumbers": []int{12},
+					"closingIssueNumbers": []int{13},
 				},
 				"status": "in_review",
 			}

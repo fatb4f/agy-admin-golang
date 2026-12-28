@@ -173,7 +173,8 @@ _worktreeBranchPattern: "^(integration/main|integration/[a-z0-9][a-z0-9._/-]*|fe
 	baseCommit:        #CommitOID
 	headCommit:        #CommitOID
 	headBranch:        #WorktreeBranch
-	owningIssueNumber: int & >0
+	parentIssueNumber: int & >0
+	subIssueNumber?:   int & >0
 }
 
 #PullRequestVerdict: #{
@@ -185,6 +186,14 @@ _worktreeBranchPattern: "^(integration/main|integration/[a-z0-9][a-z0-9._/-]*|fe
 
 validatePullRequest: #ValidatePullRequestFn & (func(pr: #PullRequestLifecycle, binding: #PullRequestBindingContext) -> #PullRequestVerdict: {
 	let _normalizedRepo = strings.TrimSuffix(binding.repositoryURL, ".git")
+	let _isWorkerRole = binding.targetRole == "feature" || binding.targetRole == "test"
+	let _hasSubIssue = {
+		try {
+			_s: binding.subIssueNumber?
+			v:  _s != _|_
+		}
+		v: *false | bool
+	}.v
 	let _bindingViolations = [
 		if !strings.HasSuffix(_normalizedRepo, "/"+pr.repository) {
 			"pullRequest.repository '\(pr.repository)' does not match binding.repositoryURL"
@@ -201,11 +210,23 @@ validatePullRequest: #ValidatePullRequestFn & (func(pr: #PullRequestLifecycle, b
 		if binding.targetRole == "integration" && (pr.headBranch != "integration/main" || pr.baseBranch != "main") {
 			"integration PR must target 'main' from 'integration/main'"
 		},
-		if binding.targetRole == "feature" && pr.baseBranch != "integration/main" {
-			"feature fragment PR must target 'integration/main'"
+		if _isWorkerRole && pr.baseBranch != "integration/main" {
+			"worker PR (role '\(binding.targetRole)') must target 'integration/main'"
 		},
-		if !list.Contains(pr.closingIssueNumbers, binding.owningIssueNumber) {
-			"pullRequest.closingIssueNumbers must include owning issue #\(binding.owningIssueNumber)"
+		if binding.targetRole == "integration" && !list.Contains(pr.closingIssueNumbers, binding.parentIssueNumber) {
+			"integration PR closingIssueNumbers must include parent issue #\(binding.parentIssueNumber)"
+		},
+		if binding.targetRole == "seed" && !list.Contains(pr.closingIssueNumbers, binding.parentIssueNumber) {
+			"pullRequest.closingIssueNumbers must include owning issue #\(binding.parentIssueNumber)"
+		},
+		if _isWorkerRole && !_hasSubIssue {
+			"worker PR (role '\(binding.targetRole)') must bind a milestone sub-issue number"
+		},
+		if _isWorkerRole && _hasSubIssue && !list.Contains(pr.closingIssueNumbers, binding.subIssueNumber) {
+			"worker PR closingIssueNumbers must include milestone sub-issue #\(binding.subIssueNumber)"
+		},
+		if _isWorkerRole && list.Contains(pr.closingIssueNumbers, binding.parentIssueNumber) {
+			"worker PR must not close parent issue #\(binding.parentIssueNumber) directly; parent issue is represented by integration/main"
 		},
 	]
 
@@ -390,7 +411,8 @@ _sampleFeatureBinding: {
 	baseCommit:        _sampleBaseCommit
 	headCommit:        _sampleHeadCommit
 	headBranch:        "feat/domain-contracts"
-	owningIssueNumber: 42
+	parentIssueNumber: 42
+	subIssueNumber:    43
 }
 
 _sampleIntegrationBinding: {
@@ -399,7 +421,7 @@ _sampleIntegrationBinding: {
 	baseCommit:        _sampleBaseCommit
 	headCommit:        _sampleHeadCommit
 	headBranch:        "integration/main"
-	owningIssueNumber: 42
+	parentIssueNumber: 42
 }
 
 _sampleFeaturePR: {
@@ -465,7 +487,7 @@ _sampleFeaturePR: {
 			restCreateComment: {body: "Ready for review"}
 		},
 	]
-	closingIssueNumbers: [42]
+	closingIssueNumbers: [43]
 }
 
 _validPRCheck: validatePullRequest(_sampleFeaturePR, _sampleFeatureBinding) & {ok: true, violations: []}
@@ -564,7 +586,7 @@ _featureTargetingMainRejected: validatePullRequest({
 }, _sampleFeatureBinding) & {
 	ok: false
 	violations: [
-		"feature fragment PR must target 'integration/main'",
+		"worker PR (role 'feature') must target 'integration/main'",
 	]
 }
 
@@ -627,7 +649,29 @@ _missingClosingIssueRejected: validatePullRequest({
 }, _sampleFeatureBinding) & {
 	ok: false
 	violations: [
-		"pullRequest.closingIssueNumbers must include owning issue #42",
+		"worker PR closingIssueNumbers must include milestone sub-issue #43",
+	]
+}
+
+_workerClosingParentIssueRejected: validatePullRequest({
+	repository:          _sampleFeaturePR.repository
+	number:              _sampleFeaturePR.number
+	headBranch:          _sampleFeaturePR.headBranch
+	baseBranch:          _sampleFeaturePR.baseBranch
+	headCommit:          _sampleFeaturePR.headCommit
+	baseCommit:          _sampleFeaturePR.baseCommit
+	draft:               _sampleFeaturePR.draft
+	state:               _sampleFeaturePR.state
+	graphqlPR:           _sampleFeaturePR.graphqlPR
+	cliView:             _sampleFeaturePR.cliView
+	createRequest:       _sampleFeaturePR.createRequest
+	reviews:             _sampleFeaturePR.reviews
+	comments:            _sampleFeaturePR.comments
+	closingIssueNumbers: [42, 43]
+}, _sampleFeatureBinding) & {
+	ok: false
+	violations: [
+		"worker PR must not close parent issue #42 directly; parent issue is represented by integration/main",
 	]
 }
 

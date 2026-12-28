@@ -154,21 +154,33 @@ validateBasicWorkflow: #ValidateBasicWorkflowFn & (func(env: #BasicWorkflowEnvel
 	let _seed = env.worktree.seed
 	let _pr = env.pullRequest
 	let _advancing = env.status == "approved" || env.status == "merged" || env.status == "cleaned_up"
+	let _isWorkerRole = _seed.targetRole == "feature" || _seed.targetRole == "test"
+	let _hasActiveSubIssue = {
+		try {
+			_s: env.planning.activeSubIssueNumber?
+			v:  _s != _|_
+		}
+		v: *false | bool
+	}.v
 
 	// 1. Fragment-level evaluations
 	let _convRes = convPkg.validateConversation(_conv)
 	let _planRes = planPkg.validatePlanning(env.planning, env.planningPolicy, _advancing)
 	let _seedRes = wtPkg.admitSeed(_seed, env.worktree.policy)
-	let _prRes = prPkg.validatePullRequest(_pr, {
+	let _prBinding = {
 		repositoryURL:     _seed.repository
 		targetRole:        _seed.targetRole
 		baseCommit:        _seed.baseCommit
 		headCommit:        _conv.headCommit
 		headBranch:        _seed.targetBranch
-		owningIssueNumber: env.planning.parentIssue.graphqlIssue.number
-	})
+		parentIssueNumber: env.planning.parentIssue.graphqlIssue.number
+		if _hasActiveSubIssue {
+			subIssueNumber: env.planning.activeSubIssueNumber
+		}
+	}
+	let _prRes = prPkg.validatePullRequest(_pr, _prBinding)
 
-	// 2. Cross-stage bindings (conversation <-> worktree seed)
+	// 2. Cross-stage bindings (conversation <-> worktree seed, worktree role <-> milestone parent/sub-issue)
 	let _crossSeedViolations = [
 		if _seed.seedId != _conv.seedId {
 			"worktree.seed.seedId '\(_seed.seedId)' does not match conversation.seedId '\(_conv.seedId)'"
@@ -182,6 +194,12 @@ validateBasicWorkflow: #ValidateBasicWorkflowFn & (func(env: #BasicWorkflowEnvel
 		if _seed.conversation.promptDigest != _conv.conversation.promptDigest {
 			"worktree.seed.conversation.promptDigest does not match conversation.conversation.promptDigest"
 		},
+		if _isWorkerRole && !_hasActiveSubIssue {
+			"worker worktree (role '\(_seed.targetRole)') must bind planning.activeSubIssueNumber to a milestone sub-issue"
+		},
+		if _seed.targetRole == "integration" && _hasActiveSubIssue {
+			"integration worktree represents parent issue #\(env.planning.parentIssue.graphqlIssue.number) and must not set planning.activeSubIssueNumber"
+		},
 	]
 
 	// 3. Worktree cleanup / topology verification (stage 7)
@@ -194,7 +212,15 @@ validateBasicWorkflow: #ValidateBasicWorkflowFn & (func(env: #BasicWorkflowEnvel
 	}.v
 	let _topologyViolations = {
 		if _hasTopology {
-			wtPkg.validateWorktreeTopology(env.worktree.topology, env.worktree.hygienePolicy).violations
+			let _topoRes = wtPkg.validateWorktreeTopology(env.worktree.topology, env.worktree.hygienePolicy)
+			let _retainedWorkerViolations = [
+				if env.status == "cleaned_up" && _isWorkerRole
+				for w in env.worktree.topology.worktrees
+				if w.branch == _seed.targetBranch || w.path == _seed.worktreePath {
+					"cleaned_up worker worktree '\(_seed.worktreePath)' (branch '\(_seed.targetBranch)') must be deleted after merge into integration/main"
+				},
+			]
+			list.Concat([_topoRes.violations, _retainedWorkerViolations])
 		}
 		if !_hasTopology && env.status == "cleaned_up" {
 			["status 'cleaned_up' requires worktree.topology verification"]
@@ -225,10 +251,26 @@ validateBasicWorkflow: #ValidateBasicWorkflowFn & (func(env: #BasicWorkflowEnvel
 			[]
 		}
 	}
-	let _stageSpanRes = telPkg.validateStageSpans(
+	let _stageSpanLink = {
+		conversationId:    _conv.execution.conversationId
+		surface:           _conv.execution.surface
+		promptDigest:      _conv.execution.promptDigest
+		milestoneNumber:   env.planning.milestone.graphqlMilestone.number
+		parentIssueNumber: env.planning.parentIssue.graphqlIssue.number
+		if _hasActiveSubIssue {
+			subIssueNumber: env.planning.activeSubIssueNumber
+		}
+		seedId:         _seed.seedId
+		worktreeRole:   _seed.targetRole
+		worktreeBranch: _seed.targetBranch
+		baseRef:        _seed.baseRef
+		baseCommit:     _seed.baseCommit
+		headCommit:     _conv.headCommit
+		prNumber:       _pr.number
+	}
+	let _stageSpanRes = telPkg.validateStageSpanLinks(
 		env.stageSpans,
-		_conv.execution.conversationId,
-		_conv.execution.surface,
+		_stageSpanLink,
 	)
 
 	let _all = list.Concat([
@@ -480,6 +522,7 @@ _sampleEnvelope: {
 				milestone: _sampleMilestone
 			},
 		]
+		activeSubIssueNumber: 43
 	}
 	worktree: {
 		seed: {
@@ -490,7 +533,7 @@ _sampleEnvelope: {
 				promptDigest:   _sampleDigest
 			}
 			repository:   "https://github.com/example-org/example-repo.git"
-			baseRef:      "refs/heads/main"
+			baseRef:      "refs/heads/integration/main"
 			baseCommit:   _sampleBaseCommit
 			targetRole:   "feature"
 			targetBranch: "feat/basic-workflow"
@@ -499,7 +542,7 @@ _sampleEnvelope: {
 			storage:      "memory"
 			treeSnapshot: {
 				repo:      "https://github.com/example-org/example-repo.git"
-				ref:       "refs/heads/main"
+				ref:       "refs/heads/integration/main"
 				commitOID: _sampleBaseCommit
 				entries: [
 					{path: "contracts/basic_workflow/main.cue", kind: "file", mode: "0644"},
@@ -548,7 +591,7 @@ _sampleEnvelope: {
 				}
 			},
 		]
-		closingIssueNumbers: [42]
+		closingIssueNumbers: [43]
 	}
 	status: "approved"
 	telemetrySpan: {
@@ -590,6 +633,79 @@ _sampleEnvelope: {
 
 _validWorkflowCheck: validateBasicWorkflow(_sampleEnvelope) & {ok: true, violations: []}
 
+_validIntegrationWorkflowCheck: validateBasicWorkflow({
+	conversation: {
+		seedId:       "seed-integration-main"
+		conversation: _sampleEnvelope.conversation.conversation
+		execution:    _sampleEnvelope.conversation.execution
+		headCommit:   _sampleHeadCommit
+	}
+	planning: {
+		milestone:   _sampleEnvelope.planning.milestone
+		parentIssue: _sampleEnvelope.planning.parentIssue
+		subIssues:   _sampleEnvelope.planning.subIssues
+	}
+	worktree: {
+		seed: {
+			seedId:       "seed-integration-main"
+			conversation: _sampleEnvelope.conversation.conversation
+			repository:   "https://github.com/example-org/example-repo.git"
+			baseRef:      "refs/heads/main"
+			baseCommit:   _sampleBaseCommit
+			targetRole:   "integration"
+			targetBranch: "integration/main"
+			worktreePath: "/home/dev/src/worktrees/example-repo/integration-main"
+			locked:       true
+			storage:      "filesystem"
+			treeSnapshot: {
+				repo:      "https://github.com/example-org/example-repo.git"
+				ref:       "refs/heads/main"
+				commitOID: _sampleBaseCommit
+				entries: [
+					{path: "contracts/basic_workflow/main.cue", kind: "file", mode: "0644"},
+				]
+			}
+		}
+		policy: defaultAgyTreePolicy
+	}
+	pullRequest: {
+		repository: "example-org/example-repo"
+		number:     102
+		headBranch: "integration/main"
+		baseBranch: "main"
+		headCommit: _sampleHeadCommit
+		baseCommit: _sampleBaseCommit
+		draft:      false
+		state:      "OPEN"
+		graphqlPR: {
+			number:           102
+			title:            "feat: promote integration/main (parent issue #42)"
+			state:            "OPEN"
+			headRefName:      "integration/main"
+			baseRefName:      "main"
+			headRefOid:       _sampleHeadCommit
+			baseRefOid:       _sampleBaseCommit
+			isDraft:          false
+			mergeable:        "MERGEABLE"
+			mergeStateStatus: "CLEAN"
+		}
+		cliView: {
+			number:      102
+			title:       "feat: promote integration/main (parent issue #42)"
+			state:       "OPEN"
+			headRefName: "integration/main"
+			baseRefName: "main"
+			headRefOid:  _sampleHeadCommit
+			baseRefOid:  _sampleBaseCommit
+			isDraft:     false
+		}
+		reviews:             _sampleEnvelope.pullRequest.reviews
+		closingIssueNumbers: [42]
+	}
+	status:        "approved"
+	telemetrySpan: _sampleEnvelope.telemetrySpan
+}) & {ok: true, violations: []}
+
 _missingParentMilestoneRejected: validateBasicWorkflow({
 	conversation: _sampleEnvelope.conversation
 	planning: {
@@ -597,13 +713,61 @@ _missingParentMilestoneRejected: validateBasicWorkflow({
 		parentIssue: {
 			graphqlIssue: _sampleEnvelope.planning.parentIssue.graphqlIssue
 		}
-		subIssues: _sampleEnvelope.planning.subIssues
+		subIssues:            _sampleEnvelope.planning.subIssues
+		activeSubIssueNumber: 43
 	}
 	worktree:      _sampleEnvelope.worktree
 	pullRequest:   _sampleEnvelope.pullRequest
 	status:        _sampleEnvelope.status
 	telemetrySpan: _sampleEnvelope.telemetrySpan
 }) & {ok: false}
+
+_cleanedUpWithRetainedWorkerRejected: validateBasicWorkflow({
+	conversation: _sampleEnvelope.conversation
+	planning:     _sampleEnvelope.planning
+	worktree: {
+		seed:   _sampleEnvelope.worktree.seed
+		policy: _sampleEnvelope.worktree.policy
+		topology: {
+			repository:        "https://github.com/example-org/example-repo.git"
+			integrationBranch: "integration/main"
+			worktrees: [
+				{
+					path:       "/srv/repos/example-repo"
+					role:       "main"
+					branch:     "main"
+					headCommit: _sampleBaseCommit
+					locked:     false
+					clean:      true
+				},
+				{
+					path:       "/home/dev/src/worktrees/example-repo/integration-main"
+					role:       "integration"
+					branch:     "integration/main"
+					headCommit: _sampleHeadCommit
+					locked:     true
+					clean:      true
+				},
+				{
+					path:       "/home/dev/src/worktrees/example-repo/feat-basic-workflow"
+					role:       "feature"
+					branch:     "feat/basic-workflow"
+					headCommit: _sampleHeadCommit
+					locked:     false
+					clean:      true
+				},
+			]
+		}
+	}
+	pullRequest:   _sampleEnvelope.pullRequest
+	status:        "cleaned_up"
+	telemetrySpan: _sampleEnvelope.telemetrySpan
+}) & {
+	ok: false
+	violations: [
+		"cleaned_up worker worktree '/home/dev/src/worktrees/example-repo/feat-basic-workflow' (branch 'feat/basic-workflow') must be deleted after merge into integration/main",
+	]
+}
 
 _cleanedUpWithoutTopologyRejected: validateBasicWorkflow({
 	conversation:  _sampleEnvelope.conversation
