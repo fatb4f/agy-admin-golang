@@ -234,6 +234,16 @@ func sampleEvidence() map[string]any {
 					"checkSuite": map[string]any{"commit": map[string]any{"oid": testHeadCommit}},
 				},
 			},
+			{
+				"headSha": testHeadCommit,
+				"checkRun": map[string]any{
+					"name":       "weaver-check",
+					"status":     "COMPLETED",
+					"conclusion": "SUCCESS",
+					"isRequired": true,
+					"checkSuite": map[string]any{"commit": map[string]any{"oid": testHeadCommit}},
+				},
+			},
 		},
 		"cliChecks": map[string]any{
 			"headSha":  testHeadCommit,
@@ -241,6 +251,7 @@ func sampleEvidence() map[string]any {
 			"checks": []map[string]any{
 				{"name": "cue-vet", "bucket": "pass", "state": "SUCCESS"},
 				{"name": "go-test", "bucket": "pass", "state": "SUCCESS"},
+				{"name": "weaver-check", "bucket": "pass", "state": "SUCCESS"},
 			},
 		},
 		"branchProtection": map[string]any{
@@ -251,7 +262,7 @@ func sampleEvidence() map[string]any {
 				"requiresStrictStatusChecks":     true,
 				"requiresApprovingReviews":       true,
 				"requiredApprovingReviewCount":   1,
-				"requiredStatusCheckContexts":    []string{"cue-vet", "go-test"},
+				"requiredStatusCheckContexts":    []string{"cue-vet", "go-test", "weaver-check"},
 				"dismissesStaleReviews":          true,
 				"requiresConversationResolution": true,
 				"requiresLinearHistory":          false,
@@ -576,6 +587,69 @@ func TestGuardLoadBasicWorkflowContractsFromFS(t *testing.T) {
 	if err := g.CheckMergeEligibleGate(mustJSON(t, missingTelemetry), nil); err == nil {
 		t.Fatalf("expected CheckMergeEligibleGate to fail when telemetry is missing")
 	}
+
+	t.Run("missing_weaver_check_holds", func(t *testing.T) {
+		ev := sampleEvidence()
+		ev["graphqlCheckRuns"] = ev["graphqlCheckRuns"].([]map[string]any)[:2]
+		ev["cliChecks"] = map[string]any{
+			"headSha":  testHeadCommit,
+			"exitCode": 0,
+			"checks": []map[string]any{
+				{"name": "cue-vet", "bucket": "pass", "state": "SUCCESS"},
+				{"name": "go-test", "bucket": "pass", "state": "SUCCESS"},
+			},
+		}
+		v, err := g.EvaluateMergeReadiness(mustJSON(t, ev), nil)
+		if err != nil {
+			t.Fatalf("EvaluateMergeReadiness missing weaver-check: %v", err)
+		}
+		if v.Eligible || v.Decision != "HOLD" || len(v.MissingRequiredContexts) != 1 || v.MissingRequiredContexts[0] != "weaver-check" {
+			t.Fatalf("expected HOLD with missingRequiredContexts=[weaver-check], got %+v", v)
+		}
+	})
+}
+
+func TestGuardValidateTree(t *testing.T) {
+	g := loadRepoGuard(t)
+
+	makeSnap := func(entries []map[string]any) map[string]any {
+		return map[string]any{
+			"repo":         "https://github.com/example-org/example-repo.git",
+			"ref":          "refs/heads/integration/main",
+			"commitOID":    testHeadCommit,
+			"entries":      entries,
+			"untracked":    []string{},
+			"ignoredDirty": []string{},
+		}
+	}
+
+	t.Run("valid_tree_passes", func(t *testing.T) {
+		snap := makeSnap([]map[string]any{
+			{"path": "go.mod", "kind": "file", "mode": "100644"},
+			{"path": "contracts/basic_workflow/main.cue", "kind": "file", "mode": "100644"},
+		})
+		v, err := g.ValidateTree(mustJSON(t, snap), nil)
+		if err != nil {
+			t.Fatalf("ValidateTree valid: %v", err)
+		}
+		if !v.OK || len(v.Violations) != 0 {
+			t.Fatalf("expected OK=true with no violations, got %+v", v)
+		}
+	})
+
+	t.Run("disallowed_root_and_dotenv_rejected", func(t *testing.T) {
+		snap := makeSnap([]map[string]any{
+			{"path": "scratch/temp.txt", "kind": "file", "mode": "100644"},
+			{"path": "pkg/.env.local", "kind": "file", "mode": "100644"},
+		})
+		v, err := g.ValidateTree(mustJSON(t, snap), nil)
+		if err != nil {
+			t.Fatalf("ValidateTree invalid entries: %v", err)
+		}
+		if v.OK || len(v.Violations) < 2 {
+			t.Fatalf("expected OK=false with >=2 violations, got %+v", v)
+		}
+	})
 }
 
 func TestGuardValidateWorktreeTopology(t *testing.T) {

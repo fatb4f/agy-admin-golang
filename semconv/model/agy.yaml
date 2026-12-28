@@ -108,7 +108,7 @@ attributes:
     type: string
     brief: CUE contract package evaluated by the validation gate.
     stability: development
-    examples: ["contracts/worktree", "contracts/tree", "contracts/basic_workflow"]
+    examples: ["contracts/basic_workflow", "contracts/agy"]
 
   - key: agy.contract.admitted
     type: boolean

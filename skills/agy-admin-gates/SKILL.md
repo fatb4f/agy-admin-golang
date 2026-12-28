@@ -16,23 +16,27 @@ Use this skill to evaluate payloads against `agy-admin`'s embedded CUE `v0.18.1`
 
 Run `agy-admin guard <subcommand>` (or `../../scripts/agy-admin.sh guard <subcommand>` from this skill directory):
 
-1. **Worktree Seed Admission (`guard seed`)** — Validates `basic_workflow.#SyntheticHeadSeed` and `basic_workflow.#TreePolicy`, then evaluates `basic_workflow.admitSeed` (integration worktree seeded locked from `main` HEAD; worker worktrees seeded unlocked from `integration/main` HEAD):
+1. **Repository Tree Policy (`guard tree`)** — Validates `basic_workflow.#TreeSnapshot` and `basic_workflow.#TreePolicy`, then evaluates `basic_workflow.validateTree` (allowed roots, forbidden prefixes/`.env`/secrets, clean tracked tree):
+   ```bash
+   agy-admin guard tree --input tree.json [--policy tree-policy.json]
+   ```
+2. **Worktree Seed Admission (`guard seed`)** — Validates `basic_workflow.#SyntheticHeadSeed` and `basic_workflow.#TreePolicy`, then evaluates `basic_workflow.admitSeed` (integration worktree seeded locked from `main` HEAD; worker worktrees seeded unlocked from `integration/main` HEAD):
    ```bash
    agy-admin guard seed --input seed.json [--policy tree-policy.json]
    ```
-2. **Worktree Topology Hygiene (`guard topology`)** — Validates `basic_workflow.#WorktreeTopologySnapshot` and `basic_workflow.#WorktreeHygienePolicy`, then evaluates `basic_workflow.validateWorktreeTopology` (enforcing locked `integration/main`, `~/src/worktrees/*` root, and immediate deletion/pruning of worker worktrees merged into `integration/main`):
+3. **Worktree Topology Hygiene (`guard topology`)** — Validates `basic_workflow.#WorktreeTopologySnapshot` and `basic_workflow.#WorktreeHygienePolicy`, then evaluates `basic_workflow.validateWorktreeTopology` (enforcing locked `integration/main`, `~/src/worktrees/*` root, and immediate deletion/pruning of worker worktrees merged into `integration/main`):
    ```bash
    agy-admin guard topology --input topology.json [--policy hygiene-policy.json]
    ```
-3. **Basic Workflow Envelope (`guard workflow`)** — Validates `basic_workflow.#BasicWorkflowEnvelope` (conversation execution, required OPEN milestone where `integration/main` represents the parent issue and each worker worktree/PR from `integration/main` HEAD represents a milestone sub-issue, worktree seed/cleanup topology, PR lifecycle across REST/GraphQL/`gh` CLI/`go-gh` schemas, and workflow/stage OTel spans with redaction) and evaluates `basic_workflow.validateBasicWorkflow`:
+4. **Basic Workflow Envelope (`guard workflow`)** — Validates `basic_workflow.#BasicWorkflowEnvelope` (conversation execution, required OPEN milestone where `integration/main` represents the parent issue and each worker worktree/PR from `integration/main` HEAD represents a milestone sub-issue, worktree seed/cleanup topology, PR lifecycle across REST/GraphQL/`gh` CLI/`go-gh` schemas, and workflow/stage OTel spans with redaction) and evaluates `basic_workflow.validateBasicWorkflow`:
    ```bash
    agy-admin guard workflow --input workflow.json
    ```
-4. **CI Merge Readiness (`guard merge`)** — Validates `basic_workflow.#MergeEvidence` and `basic_workflow.#CheckGatePolicy`, enforces required checks, branch protection, promotion gate, and telemetry sign-off with span redaction, and evaluates `basic_workflow.evaluateMergeReadiness` (`ALLOW_MERGE`, `HOLD`, or `REJECT`):
+5. **CI Merge Readiness (`guard merge`)** — Validates `basic_workflow.#MergeEvidence` and `basic_workflow.#CheckGatePolicy`, enforces required checks (`cue-vet`, `go-test`, `weaver-check`), branch protection, promotion gate, and telemetry sign-off with span redaction, and evaluates `basic_workflow.evaluateMergeReadiness` (`ALLOW_MERGE`, `HOLD`, or `REJECT`):
    ```bash
    agy-admin guard merge --input evidence.json [--policy gate-policy.json]
    ```
-5. **Telemetry Span Redaction (`guard span`)** — Validates OTel span attributes against `agy.#ValidateSpanExport` (`gen_ai.prompt`, `gen_ai.completion`, `gen_ai.tool.call.arguments` fail closed when `--redaction=true`):
+6. **Telemetry Span Redaction (`guard span`)** — Validates OTel span attributes against `agy.#ValidateSpanExport` (`gen_ai.prompt`, `gen_ai.completion`, `gen_ai.tool.call.arguments` fail closed when `--redaction=true`):
    ```bash
    printf '{"gen_ai.operation.name":"execute_tool","gen_ai.tool.name":"git_status"}\n' \
      | agy-admin guard span --redaction=true
@@ -61,6 +65,7 @@ Drive the contracted `main` → locked `integration/main` → unlocked worker wo
    ```
 5. **Inspect live tree/topology snapshots or run contract gates directly:**
    ```bash
+   ./scripts/workflow_verify.sh tree
    ./scripts/workflow_verify.sh topology
    ./scripts/workflow_verify.sh seed --role feature --branch feat/<slug> --worktree-path ~/src/worktrees/<repo>/feat-<slug>
    ```

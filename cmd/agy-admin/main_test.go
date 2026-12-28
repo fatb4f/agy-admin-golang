@@ -92,6 +92,60 @@ func TestCLIVersionPolicyGuardAndHookScript(t *testing.T) {
 		}
 	})
 
+	t.Run("guard_tree_valid_and_rejected", func(t *testing.T) {
+		const commit = "1111111111111111111111111111111111111111"
+		validTree := map[string]any{
+			"repo":      "https://github.com/example-org/example-repo.git",
+			"ref":       "refs/heads/integration/main",
+			"commitOID": commit,
+			"entries": []map[string]any{
+				{"path": "go.mod", "kind": "file", "mode": "100644"},
+				{"path": "contracts/basic_workflow/main.cue", "kind": "file", "mode": "100644"},
+			},
+			"untracked":    []string{},
+			"ignoredDirty": []string{},
+		}
+		rawValid, _ := json.Marshal(validTree)
+		okCmd := exec.Command(bin, "guard", "tree")
+		okCmd.Stdin = bytes.NewReader(rawValid)
+		out, err := okCmd.CombinedOutput()
+		if err != nil {
+			t.Fatalf("expected valid tree to pass, got err=%v out=%s", err, string(out))
+		}
+		var verdict struct {
+			OK         bool     `json:"ok"`
+			Violations []string `json:"violations"`
+		}
+		if err := json.Unmarshal(out, &verdict); err != nil || !verdict.OK || len(verdict.Violations) != 0 {
+			t.Fatalf("unexpected valid tree verdict: %s", string(out))
+		}
+
+		badTree := map[string]any{
+			"repo":      "https://github.com/example-org/example-repo.git",
+			"ref":       "refs/heads/feat/bad-tree",
+			"commitOID": commit,
+			"entries": []map[string]any{
+				{"path": "scratch/disallowed.txt", "kind": "file", "mode": "100644"},
+			},
+			"untracked":    []string{},
+			"ignoredDirty": []string{},
+		}
+		rawBad, _ := json.Marshal(badTree)
+		badCmd := exec.Command(bin, "guard", "tree")
+		badCmd.Stdin = bytes.NewReader(rawBad)
+		badOut, err := badCmd.Output()
+		if err == nil {
+			t.Fatalf("expected disallowed root tree to exit non-zero")
+		}
+		var badVerdict struct {
+			OK         bool     `json:"ok"`
+			Violations []string `json:"violations"`
+		}
+		if err := json.Unmarshal(badOut, &badVerdict); err != nil || badVerdict.OK || len(badVerdict.Violations) == 0 {
+			t.Fatalf("expected structured rejection verdict on stdout, got: %s", string(badOut))
+		}
+	})
+
 	t.Run("guard_topology_valid_and_rejected", func(t *testing.T) {
 		const commit = "1111111111111111111111111111111111111111"
 		validTopo := map[string]any{

@@ -250,7 +250,14 @@ if ! agy_wf_worktree_is_clean "$WORKTREE_PATH"; then
 fi
 
 HEAD_COMMIT="$(git -C "$WORKTREE_PATH" rev-parse HEAD)"
-POST_TREE_JSON="$(agy_wf_build_tree_snapshot_from_worktree "$WORKTREE_PATH" "$REPO_URL" "$BASE_REF" "$BASE_COMMIT")"
+HEAD_TREE_VERDICT="null"
+if [[ "$HEAD_COMMIT" == "$BASE_COMMIT" ]]; then
+  POST_TREE_JSON="$(agy_wf_build_tree_snapshot_from_worktree "$WORKTREE_PATH" "$REPO_URL" "$BASE_REF" "$BASE_COMMIT")"
+else
+  # Keep #SyntheticHeadSeed.treeSnapshot honestly bound to immutable BASE_COMMIT
+  # when HEAD_COMMIT != BASE_COMMIT (e.g., --sync on an advanced/merged integration/main).
+  POST_TREE_JSON="$PRE_TREE_JSON"
+fi
 POST_SEED_JSON="$(agy_wf_build_seed_json \
   "$SEED_ID" \
   "$CONVERSATION_ID" \
@@ -266,8 +273,14 @@ POST_SEED_JSON="$(agy_wf_build_seed_json \
   "true" \
   "$POST_TREE_JSON")"
 
-agy_wf_log "verifying live integration/main worktree via agy-admin guard seed..."
+agy_wf_log "verifying integration/main seed admission via agy-admin guard seed..."
 POST_SEED_VERDICT="$(printf '%s\n' "$POST_SEED_JSON" | agy_wf_run_guard_stdin seed ${GUARD_SEED_ARGS[@]+"${GUARD_SEED_ARGS[@]}"})"
+
+if [[ "$HEAD_COMMIT" != "$BASE_COMMIT" ]]; then
+  HEAD_TREE_JSON="$(agy_wf_build_tree_snapshot_from_worktree "$WORKTREE_PATH" "$REPO_URL" "refs/heads/integration/main" "$HEAD_COMMIT")"
+  agy_wf_log "verifying live integration/main HEAD ($HEAD_COMMIT) via agy-admin guard tree..."
+  HEAD_TREE_VERDICT="$(printf '%s\n' "$HEAD_TREE_JSON" | agy_wf_run_guard_stdin tree ${GUARD_SEED_ARGS[@]+"${GUARD_SEED_ARGS[@]}"})"
+fi
 
 if [[ -n "$OUT_SEED_PATH" ]]; then
   mkdir -p "$(dirname -- "$OUT_SEED_PATH")"
@@ -297,6 +310,7 @@ jq -n \
   --arg parentIssue "$PARENT_ISSUE" \
   --arg milestone "$MILESTONE" \
   --argjson seedVerdict "$POST_SEED_VERDICT" \
+  --argjson headTreeVerdict "$HEAD_TREE_VERDICT" \
   --argjson topologyVerdict "$TOPOLOGY_VERDICT" \
   '{
     action: $action,
@@ -311,5 +325,6 @@ jq -n \
     parentIssue: (if ($parentIssue | length) > 0 then ($parentIssue | tonumber) else null end),
     milestone: (if ($milestone | length) > 0 then ($milestone | tonumber) else null end),
     seedVerdict: $seedVerdict,
+    headTreeVerdict: $headTreeVerdict,
     topologyVerdict: $topologyVerdict
   }'

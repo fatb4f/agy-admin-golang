@@ -50,7 +50,7 @@ import (
 }
 
 defaultCheckGatePolicy: #CheckGatePolicy & {
-	requiredContexts:             ["cue-vet", "go-test"]
+	requiredContexts:             ["cue-vet", "go-test", "weaver-check"]
 	requireAllObservedChecksPass: true
 	requireStrictUpToDate:        true
 	requireBranchProtection:      true
@@ -776,6 +776,16 @@ _sampleChecksEvidence: {
 				checkSuite: {commit: {oid: _sampleHeadCommit}}
 			}
 		},
+		{
+			headSha: _sampleHeadCommit
+			checkRun: {
+				name:       "weaver-check"
+				status:     "COMPLETED"
+				conclusion: "SUCCESS"
+				isRequired: true
+				checkSuite: {commit: {oid: _sampleHeadCommit}}
+			}
+		},
 	]
 	graphqlStatusContexts: [
 		{
@@ -797,6 +807,7 @@ _sampleChecksEvidence: {
 		checks: [
 			{name: "cue-vet", bucket: "pass", state: "SUCCESS"},
 			{name: "go-test", bucket: "pass", state: "SUCCESS"},
+			{name: "weaver-check", bucket: "pass", state: "SUCCESS"},
 			{name: "policy-gate", bucket: "pass", state: "SUCCESS"},
 		]
 	}
@@ -808,7 +819,7 @@ _sampleChecksEvidence: {
 			requiresStrictStatusChecks:     true
 			requiresApprovingReviews:       true
 			requiredApprovingReviewCount:   1
-			requiredStatusCheckContexts:    ["cue-vet", "go-test"]
+			requiredStatusCheckContexts:    ["cue-vet", "go-test", "weaver-check"]
 			dismissesStaleReviews:          true
 			requiresConversationResolution: true
 			requiresLinearHistory:          false
@@ -845,6 +856,7 @@ _pendingCliHolds: evaluateChecks({
 		checks: [
 			{name: "cue-vet", bucket: "pass", state: "SUCCESS"},
 			{name: "go-test", bucket: "pending", state: "IN_PROGRESS"},
+			{name: "weaver-check", bucket: "pass", state: "SUCCESS"},
 		]
 	}
 }, defaultCheckGatePolicy) & {
@@ -903,10 +915,65 @@ _failedCheckRejects: evaluateChecks({
 				checkSuite: {commit: {oid: _sampleHeadCommit}}
 			}
 		},
+		{
+			headSha: _sampleHeadCommit
+			checkRun: {
+				name:       "weaver-check"
+				status:     "COMPLETED"
+				conclusion: "SUCCESS"
+				isRequired: true
+				checkSuite: {commit: {oid: _sampleHeadCommit}}
+			}
+		},
 	]
 }, defaultCheckGatePolicy) & {
 	eligible: false
 	decision: "REJECT"
+}
+
+_missingWeaverCheckHolds: evaluateChecks({
+	targetCommit:          _sampleChecksEvidence.targetCommit
+	baseCommit:            _sampleChecksEvidence.baseCommit
+	expectedBaseRef:       _sampleChecksEvidence.expectedBaseRef
+	pullRequest:           _sampleChecksEvidence.pullRequest
+	graphqlStatusContexts: _sampleChecksEvidence.graphqlStatusContexts
+	graphqlRollup:         _sampleChecksEvidence.graphqlRollup
+	branchProtection:      _sampleChecksEvidence.branchProtection
+	requestedMergeMethod:  _sampleChecksEvidence.requestedMergeMethod
+	graphqlCheckRuns: [
+		{
+			headSha: _sampleHeadCommit
+			checkRun: {
+				name:       "cue-vet"
+				status:     "COMPLETED"
+				conclusion: "SUCCESS"
+				isRequired: true
+				checkSuite: {commit: {oid: _sampleHeadCommit}}
+			}
+		},
+		{
+			headSha: _sampleHeadCommit
+			checkRun: {
+				name:       "go-test"
+				status:     "COMPLETED"
+				conclusion: "SUCCESS"
+				isRequired: true
+				checkSuite: {commit: {oid: _sampleHeadCommit}}
+			}
+		},
+	]
+	cliChecks: {
+		headSha:  _sampleHeadCommit
+		exitCode: 0
+		checks: [
+			{name: "cue-vet", bucket: "pass", state: "SUCCESS"},
+			{name: "go-test", bucket: "pass", state: "SUCCESS"},
+		]
+	}
+}, defaultCheckGatePolicy) & {
+	eligible:                false
+	decision:                "HOLD"
+	missingRequiredContexts: ["weaver-check"]
 }
 
 _duplicateCheckHolds: evaluateChecks({
@@ -926,6 +993,7 @@ _duplicateCheckHolds: evaluateChecks({
 			{name: "cue-vet", bucket: "pass", state: "SUCCESS"},
 			{name: "cue-vet", bucket: "pass", state: "SUCCESS"},
 			{name: "go-test", bucket: "pass", state: "SUCCESS"},
+			{name: "weaver-check", bucket: "pass", state: "SUCCESS"},
 		]
 	}
 }, defaultCheckGatePolicy) & {
@@ -950,6 +1018,7 @@ _cliNamedFailRejects: evaluateChecks({
 		checks: [
 			{name: "cue-vet", bucket: "fail", state: "FAILURE"},
 			{name: "go-test", bucket: "pass", state: "SUCCESS"},
+			{name: "weaver-check", bucket: "pass", state: "SUCCESS"},
 		]
 	}
 }, defaultCheckGatePolicy) & {
@@ -977,6 +1046,7 @@ _cliUnnamedFailRejects: evaluateChecks({
 		checks: [
 			{name: "cue-vet", bucket: "pass", state: "SUCCESS"},
 			{name: "go-test", bucket: "pass", state: "SUCCESS"},
+			{name: "weaver-check", bucket: "pass", state: "SUCCESS"},
 			{bucket: "fail", state: "FAILURE"},
 		]
 	}

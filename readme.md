@@ -88,7 +88,7 @@ Stage 3: contracts/  (CUE v0.18.1 + @experiment flags)
           │
           ▼  cue fmt && cue vet -c ./contracts/...
 Stage 4: Go Runtime Evaluation (cue_go_api / pkg/guard)
-   └─ embed.FS -> load.Config.FS -> cuelang.org/go (v0.18.1) Validate (`agy-admin guard <seed|topology|workflow|merge|span>`)
+   └─ embed.FS -> load.Config.FS -> cuelang.org/go (v0.18.1) Validate (`agy-admin guard <tree|seed|topology|workflow|merge|span>`)
 ```
 
 ## Key Files
@@ -99,7 +99,7 @@ Stage 4: Go Runtime Evaluation (cue_go_api / pkg/guard)
 | `agents/agy-admin.md` | Bundled `mainAgent: true` / `subagent: true` governance agent (`agy --agent agy-admin`). |
 | `rules/AGENTS.md` | Always-on plugin governance rules (CUE v0.18.1 authority, per-workspace policy overlays, swarm discipline, redaction). |
 | `skills/{agy-admin-policy,agy-admin-gates}/` | Progressive-disclosure skills for managing per-workspace guard overlays and running embedded CUE contract gates. |
-| `cmd/agy-admin/` & `scripts/agy-admin-hook.sh` | Go CLI (`hook`, `policy`, `guard <seed\|topology\|workflow\|merge\|span>`, `version`) with embedded CUE contracts (`embed.go`) and fail-closed hook launcher (`PLUGIN_DATA` cached build). |
+| `cmd/agy-admin/` & `scripts/agy-admin-hook.sh` | Go CLI (`hook`, `policy`, `guard <tree\|seed\|topology\|workflow\|merge\|span>`, `version`) with embedded CUE contracts (`embed.go`) and fail-closed hook launcher (`PLUGIN_DATA` cached build). |
 | `scripts/workflow_*.sh` | Contract-gated Basic Workflow orchestration and cleanup scripts (`workflow_lib.sh`, `workflow_seed_integration.sh`, `workflow_create_worker.sh`, `workflow_open_pr.sh`, `workflow_cleanup_worktree.sh`, `workflow_verify.sh`) driving locked `integration/main`, unlocked worker worktrees, PR creation, and immediate post-merge pruning via `agy-admin guard`. |
 | `pkg/hookguard/` | Go runtime hook engine (`PreInvocation`, `PreToolUse`, `Stop`), shell-segment `gdrive mutate` + regex command guard, POSIX-flocked ledger, and cached CUE/JSON per-workspace policy resolver. |
 | `contracts/agy/{swarm_guard,plugin_manifest}.cue` | Authoritative `#SwarmGuardPolicy`, `#WorkspacePolicyOverlay`, `mergeGuardPolicy`, `pluginManifest`, and `pluginHooks` contracts. |
@@ -206,6 +206,7 @@ For runtime evaluation (`cue_go_api`), confirm `cue.mod/module.cue` specifies `l
 
 Evaluate JSON payloads fail-closed against the embedded `contracts/basic_workflow` and `contracts/agy` contract packages:
 
+* `agy-admin guard tree --input tree.json [--policy tree-policy.json]` — evaluates `basic_workflow.validateTree` (delegating to `git_worktree.validateTree`).
 * `agy-admin guard seed --input seed.json [--policy tree-policy.json]` — evaluates `basic_workflow.admitSeed` (delegating to `git_worktree.admitSeed`).
 * `agy-admin guard topology --input topology.json [--policy hygiene-policy.json]` — evaluates `basic_workflow.validateWorktreeTopology` (enforcing locked `integration/main`, `~/src/worktrees/*` root, and immediate post-merge worker pruning).
 * `agy-admin guard workflow --input workflow.json` — evaluates `basic_workflow.validateBasicWorkflow` over `#BasicWorkflowEnvelope` (conversation, required OPEN milestone + parent/sub-issue planning, worktree seed/cleanup topology, PR lifecycle, and workflow/stage OTel spans with redaction).
@@ -218,7 +219,7 @@ Evaluate JSON payloads fail-closed against the embedded `contracts/basic_workflo
 * `./scripts/workflow_create_worker.sh` — creates an unlocked worker worktree under `~/src/worktrees/<repo>/*` from `integration/main` HEAD for a milestone sub-issue, gated by `agy-admin guard seed`.
 * `./scripts/workflow_open_pr.sh` — opens worker PRs targeting `integration/main` (`Closes #<sub-issue>`, rejecting direct parent-issue closes) or integration PRs targeting `main` from locked `integration/main` (`Closes #<parent-issue>`, default `--draft`).
 * `./scripts/workflow_cleanup_worktree.sh` — removes and prunes merged worker worktrees (`git worktree remove` + `git worktree prune`), deletes merged local worker branches, and verifies via `agy-admin guard topology` and optional `guard workflow`.
-* `./scripts/workflow_verify.sh` — builds live `#TreeSnapshot` / `#WorktreeTopologySnapshot` JSON and evaluates `agy-admin guard <seed|topology|workflow|merge|span>`.
+* `./scripts/workflow_verify.sh` — builds live `#TreeSnapshot` / `#WorktreeTopologySnapshot` JSON and evaluates `agy-admin guard <tree|seed|topology|workflow|merge|span>`.
 
 ### Interactive Shell Setup (`.envrc`)
 
