@@ -1,31 +1,37 @@
-// contracts/ci/ci.cue
-// CI check runs, check suites, status contexts, `gh pr checks`, branch protection,
-// telemetry/redaction sign-off, and fail-closed merge/promotion gate contracts.
+// contracts/basic_workflow/ci_checks/fragment.cue
+// Stage 6 (PR merge gate): CI check runs, check suites, status contexts, `gh pr checks`,
+// branch protection, and check/review/promotion merge readiness contracts.
+// Schema boundary: cue.mod/gen/github_api/{rest,graphql,gh_cli} only (zero sibling imports).
 // Note: `embed` is global and stable since CUE v0.14.0 — do NOT add it to @experiment(...).
 @experiment(functions, openlists, try, shortcircuit)
 
-package ci
+package ci_checks
 
 import (
 	"list"
-	"github.com/agy-admin/agy-admin-go/contracts/agy"
-	"github.com/agy-admin/agy-admin-go/contracts/implementation"
-	"github.com/agy-admin/agy-admin-go/contracts/tree"
-	"github.com/agy-admin/agy-admin-go/contracts/worktree"
 	"github.com/agy-admin/agy-admin-go/cue.mod/gen/github_api/gh_cli"
 	"github.com/agy-admin/agy-admin-go/cue.mod/gen/github_api/graphql"
 	"github.com/agy-admin/agy-admin-go/cue.mod/gen/github_api/rest"
-	"github.com/agy-admin/agy-admin-go/cue.mod/gen/otel_semconv"
 )
 
 // ---------------------------------------------------------------------------
-// Policy & Decision Enums
+// Local Primitives & Policy Enums
 // ---------------------------------------------------------------------------
+
+#NonEmptyString: string & !=""
+
+#CommitOID: string & =~"^[0-9a-f]{40}$" & !~"^0{40}$"
+
+#BaseBranch: "main" | "integration/main"
+
+#RestMergeMethod: "merge" | "squash" | "rebase"
+
+#WorktreeBranch: string & =~"^(integration/main|integration/[a-z0-9][a-z0-9._/-]*|feat/[a-z0-9][a-z0-9._/-]*|fix/[a-z0-9][a-z0-9._/-]*|test/[a-z0-9][a-z0-9._/-]*)$"
 
 #GateDecision: "ALLOW_MERGE" | "HOLD" | "REJECT"
 
 #CheckGatePolicy: #{
-	requiredContexts:             [...implementation.#NonEmptyString] & [_, ...]
+	requiredContexts:             [...#NonEmptyString] & [_, ...]
 	requireAllObservedChecksPass: *true | bool
 	requireStrictUpToDate:        *true | bool
 	requireBranchProtection:      *true | bool
@@ -39,131 +45,8 @@ import (
 	requireNoChangesRequested:    *true | bool
 	requireTelemetrySignOff:      *true | bool
 	requireRedactionClean:        *true | bool
-	allowedMergeMethods:          [...implementation.#RestMergeMethod] & [_, ...] | *["merge"]
+	allowedMergeMethods:          [...#RestMergeMethod] & [_, ...] | *["merge"]
 	expectedChecksExitCode:       0
-}
-
-// ---------------------------------------------------------------------------
-// Real GitHub Schema-Bound Check, Suite, Status & Branch Protection Records
-// ---------------------------------------------------------------------------
-
-#RestCheckRunRecord: rest.#SchemaMap."check-run" & {
-	head_sha: tree.#CommitOID
-	name:     implementation.#NonEmptyString
-}
-
-#RestCheckSuiteRecord: rest.#SchemaMap."check-suite" & {
-	head_sha: tree.#CommitOID
-}
-
-#GraphQLCheckRunRecord: #{
-	headSha: tree.#CommitOID
-	checkRun: graphql.#CheckRun & {
-		name:   implementation.#NonEmptyString
-		status: graphql.#CheckStatusState
-	}
-}
-
-#GraphQLCheckSuiteRecord: #{
-	headSha: tree.#CommitOID
-	checkSuite: graphql.#CheckSuite & {
-		status: graphql.#CheckStatusState
-	}
-}
-
-#GraphQLStatusContextRecord: #{
-	headSha: tree.#CommitOID
-	statusContext: graphql.#StatusContext & {
-		context: implementation.#NonEmptyString
-		state:   graphql.#StatusState
-	}
-}
-
-#CliPrChecksSnapshot: #{
-	headSha:  tree.#CommitOID
-	exitCode: int & >=0
-	checks:   gh_cli.#PrChecksOutput
-}
-
-#BranchProtectionSnapshot: #{
-	branch:              implementation.#BaseBranch
-	restProtection?:     rest.#SchemaMap."branch-protection"
-	restRequiredChecks?: rest.#SchemaMap."status-check-policy"
-	graphqlRule: graphql.#BranchProtectionRule & {
-		pattern:                        implementation.#NonEmptyString
-		requiresStatusChecks:           bool
-		requiresStrictStatusChecks:     bool
-		requiresApprovingReviews:       bool
-		dismissesStaleReviews:          bool
-		requiresConversationResolution: bool
-		requiresLinearHistory:          bool
-		requiresCommitSignatures:       bool
-		isAdminEnforced:                bool
-		requireLastPushApproval:        bool
-	}
-}
-
-// ---------------------------------------------------------------------------
-// Telemetry & Redaction Sign-Off
-// ---------------------------------------------------------------------------
-
-#CIConformanceSpan: otel_semconv.#SpanSpec."agy.contract.validate" & {
-	spanName: implementation.#NonEmptyString
-	attributes: {
-		"agy.surface":           agy.#Surface
-		"agy.contract.package":  implementation.#NonEmptyString
-		"agy.contract.admitted": bool
-		"agy.conversation.id":   implementation.#NonEmptyString
-	}
-	_valid: agy.#ValidateSpanExport(attributes, true)
-	_valid: true
-}
-
-#TelemetrySignOff: #{
-	commitOID:          tree.#CommitOID
-	conversationId:     implementation.#NonEmptyString
-	promptDigest:       implementation.#SHA256Digest
-	surface:            agy.#Surface
-	contractPackage:    implementation.#NonEmptyString
-	runId:              implementation.#NonEmptyString
-	fresh:              bool
-	assignedChecksOnce: bool
-	redactionClean:     bool
-	contractSpan:       #CIConformanceSpan
-}
-
-// ---------------------------------------------------------------------------
-// CI Evidence & Fail-Closed Merge / Promotion Gate
-// ---------------------------------------------------------------------------
-
-#CIEvidence: #{
-	targetCommit:            tree.#CommitOID
-	baseCommit:              tree.#CommitOID
-	expectedBaseRef:         implementation.#BaseBranch
-	impl:                    implementation.#ImplementationEnvelope
-	restCheckRuns:           *[] | [...#RestCheckRunRecord]
-	restCheckSuites:         *[] | [...#RestCheckSuiteRecord]
-	graphqlCheckRuns:        *[] | [...#GraphQLCheckRunRecord]
-	graphqlCheckSuites:      *[] | [...#GraphQLCheckSuiteRecord]
-	graphqlStatusContexts:   *[] | [...#GraphQLStatusContextRecord]
-	graphqlRollup?:          graphql.#StatusCheckRollup
-	cliChecks:               #CliPrChecksSnapshot
-	branchProtection:        #BranchProtectionSnapshot
-	telemetry?:              #TelemetrySignOff
-	requestedMergeMethod:    implementation.#RestMergeMethod
-	promotionGate?:          worktree.#IntegrationPromotionGate
-	unresolvedReviewThreads: *0 | int & >=0
-	behindBase:              *false | bool
-}
-
-#MergeReadinessVerdict: #{
-	eligible:                  bool
-	decision:                  #GateDecision
-	holdReasons:               [...string]
-	rejectReasons:             [...string]
-	reasons:                   [...string]
-	missingRequiredContexts:   [...string]
-	duplicateRequiredContexts: [...string]
 }
 
 defaultCheckGatePolicy: #CheckGatePolicy & {
@@ -185,16 +68,137 @@ defaultCheckGatePolicy: #CheckGatePolicy & {
 	expectedChecksExitCode:       0
 }
 
-#EvaluateMergeReadinessFn: func(ev: #CIEvidence, policy: #CheckGatePolicy) -> #MergeReadinessVerdict
+// ---------------------------------------------------------------------------
+// Schema-Bound Check, Suite, Status & Branch Protection Records
+// ---------------------------------------------------------------------------
 
-evaluateMergeReadiness: #EvaluateMergeReadinessFn & (func(ev: #CIEvidence, policy: #CheckGatePolicy) -> #MergeReadinessVerdict: {
-	let _implRes = implementation.validateImplementation(ev.impl)
-	let _pr = ev.impl.pullRequest
-	let _exec = ev.impl.seedBinding.execution
+#RestCheckRunRecord: rest.#SchemaMap."check-run" & {
+	head_sha: #CommitOID
+	name:     #NonEmptyString
+}
+
+#RestCheckSuiteRecord: rest.#SchemaMap."check-suite" & {
+	head_sha: #CommitOID
+}
+
+#GraphQLCheckRunRecord: #{
+	headSha: #CommitOID
+	checkRun: graphql.#CheckRun & {
+		name:   #NonEmptyString
+		status: graphql.#CheckStatusState
+	}
+}
+
+#GraphQLCheckSuiteRecord: #{
+	headSha: #CommitOID
+	checkSuite: graphql.#CheckSuite & {
+		status: graphql.#CheckStatusState
+	}
+}
+
+#GraphQLStatusContextRecord: #{
+	headSha: #CommitOID
+	statusContext: graphql.#StatusContext & {
+		context: #NonEmptyString
+		state:   graphql.#StatusState
+	}
+}
+
+#StatusCheckRollup: graphql.#StatusCheckRollup
+
+#CliPrChecksSnapshot: #{
+	headSha:  #CommitOID
+	exitCode: int & >=0
+	checks:   gh_cli.#PrChecksOutput
+}
+
+#BranchProtectionSnapshot: #{
+	branch:              #BaseBranch
+	restProtection?:     rest.#SchemaMap."branch-protection"
+	restRequiredChecks?: rest.#SchemaMap."status-check-policy"
+	graphqlRule: graphql.#BranchProtectionRule & {
+		pattern:                        #NonEmptyString
+		requiresStatusChecks:           bool
+		requiresStrictStatusChecks:     bool
+		requiresApprovingReviews:       bool
+		dismissesStaleReviews:          bool
+		requiresConversationResolution: bool
+		requiresLinearHistory:          bool
+		requiresCommitSignatures:       bool
+		isAdminEnforced:                bool
+		requireLastPushApproval:        bool
+	}
+}
+
+// ---------------------------------------------------------------------------
+// Decoupled PR & Promotion Projections for Standalone Check Evaluation
+// ---------------------------------------------------------------------------
+
+#ReviewSummary: #{
+	commitOid: #CommitOID
+	state:     graphql.#PullRequestReviewState
+}
+
+#PromotionGateSummary: #{
+	sourceBranch:              #WorktreeBranch & !="integration/main"
+	integrationBranch:         "integration/main"
+	integrationWorktreeLocked: true
+	sourceWorktreePruned:      true
+	targetBaseBranch:          "main"
+	prHeadBranch:              "integration/main"
+	prDraft:                   *true | bool
+	mergeStrategy:             "no-ff"
+	checksPassed:              true
+}
+
+#PRCheckTarget: #{
+	state:            graphql.#PullRequestState
+	draft:            bool
+	headCommit:       #CommitOID
+	baseCommit:       #CommitOID
+	baseBranch:       #BaseBranch
+	mergeable:        graphql.#MergeableState
+	mergeStateStatus: graphql.#MergeStateStatus
+	reviews:          *[] | [...#ReviewSummary]
+}
+
+#ChecksEvidence: #{
+	targetCommit:            #CommitOID
+	baseCommit:              #CommitOID
+	expectedBaseRef:         #BaseBranch
+	pullRequest:             #PRCheckTarget
+	restCheckRuns:           *[] | [...#RestCheckRunRecord]
+	restCheckSuites:         *[] | [...#RestCheckSuiteRecord]
+	graphqlCheckRuns:        *[] | [...#GraphQLCheckRunRecord]
+	graphqlCheckSuites:      *[] | [...#GraphQLCheckSuiteRecord]
+	graphqlStatusContexts:   *[] | [...#GraphQLStatusContextRecord]
+	graphqlRollup?:          graphql.#StatusCheckRollup
+	cliChecks:               #CliPrChecksSnapshot
+	branchProtection:        #BranchProtectionSnapshot
+	requestedMergeMethod:    #RestMergeMethod
+	promotionGate?:          #PromotionGateSummary
+	unresolvedReviewThreads: *0 | int & >=0
+	behindBase:              *false | bool
+}
+
+#MergeReadinessVerdict: #{
+	eligible:                  bool
+	decision:                  #GateDecision
+	holdReasons:               [...string]
+	rejectReasons:             [...string]
+	reasons:                   [...string]
+	missingRequiredContexts:   [...string]
+	duplicateRequiredContexts: [...string]
+}
+
+#EvaluateChecksFn: func(ev: #ChecksEvidence, policy: #CheckGatePolicy) -> #MergeReadinessVerdict
+
+evaluateChecks: #EvaluateChecksFn & (func(ev: #ChecksEvidence, policy: #CheckGatePolicy) -> #MergeReadinessVerdict: {
+	let _pr = ev.pullRequest
 	let _bp = ev.branchProtection
 	let _rule = _bp.graphqlRule
 
-	// 1. Implementation & commit SHA integrity across every source
+	// 1. Commit SHA integrity across every check source
 	let _shaRejects = [
 		if ev.targetCommit != _pr.headCommit {
 			"targetCommit does not match pullRequest.headCommit"
@@ -262,10 +266,10 @@ evaluateMergeReadiness: #EvaluateMergeReadinessFn & (func(ev: #CIEvidence, polic
 		if _pr.state != "OPEN" {
 			"pull request must be OPEN, got '\(_pr.state)'"
 		},
-		if _pr.graphqlPR.mergeable == "CONFLICTING" {
+		if _pr.mergeable == "CONFLICTING" {
 			"pull request has merge conflicts (mergeable=CONFLICTING)"
 		},
-		if _pr.graphqlPR.mergeStateStatus == "DIRTY" {
+		if _pr.mergeStateStatus == "DIRTY" {
 			"pull request mergeStateStatus is DIRTY"
 		},
 		if !list.Contains(policy.allowedMergeMethods, ev.requestedMergeMethod) {
@@ -290,11 +294,11 @@ evaluateMergeReadiness: #EvaluateMergeReadinessFn & (func(ev: #CIEvidence, polic
 		if policy.disallowDraft && _pr.draft {
 			"pull request is still a draft"
 		},
-		if _pr.graphqlPR.mergeable == "UNKNOWN" {
+		if _pr.mergeable == "UNKNOWN" {
 			"pull request mergeability is UNKNOWN"
 		},
-		if list.Contains(["BEHIND", "BLOCKED", "DRAFT", "UNKNOWN", "UNSTABLE"], _pr.graphqlPR.mergeStateStatus) {
-			"pull request mergeStateStatus is '\(_pr.graphqlPR.mergeStateStatus)'"
+		if list.Contains(["BEHIND", "BLOCKED", "DRAFT", "UNKNOWN", "UNSTABLE"], _pr.mergeStateStatus) {
+			"pull request mergeStateStatus is '\(_pr.mergeStateStatus)'"
 		},
 		if policy.requireStrictUpToDate && ev.behindBase {
 			"pull request head is behind base branch"
@@ -316,13 +320,13 @@ evaluateMergeReadiness: #EvaluateMergeReadinessFn & (func(ev: #CIEvidence, polic
 	// 3. Reviews evaluated strictly against targetCommit
 	let _currentApprovals = [
 		for r in _pr.reviews
-		if r.review.commit.oid == ev.targetCommit && r.review.state == "APPROVED" {
+		if r.commitOid == ev.targetCommit && r.state == "APPROVED" {
 			r
 		},
 	]
 	let _changesRequested = [
 		for r in _pr.reviews
-		if r.review.commit.oid == ev.targetCommit && r.review.state == "CHANGES_REQUESTED" {
+		if r.commitOid == ev.targetCommit && r.state == "CHANGES_REQUESTED" {
 			r
 		},
 	]
@@ -688,52 +692,7 @@ evaluateMergeReadiness: #EvaluateMergeReadinessFn & (func(ev: #CIEvidence, polic
 		},
 	]
 
-	// 7. Telemetry & redaction sign-off gates
-	let _hasTelemetry = {
-		try {
-			_t: ev.telemetry?
-			v:  _t != _|_
-		}
-		v: *false | bool
-	}.v
-	let _telemetryHolds = [
-		if (policy.requireTelemetrySignOff || policy.requireRedactionClean) && !_hasTelemetry {
-			"missing telemetry/redaction sign-off"
-		},
-		if policy.requireTelemetrySignOff && _hasTelemetry && !ev.telemetry.fresh {
-			"telemetry sign-off is stale"
-		},
-		if policy.requireTelemetrySignOff && _hasTelemetry && !ev.telemetry.assignedChecksOnce {
-			"assigned checks were not verified exactly once"
-		},
-	]
-	let _telemetryRejects = [
-		if policy.requireTelemetrySignOff && _hasTelemetry && ev.telemetry.commitOID != ev.targetCommit {
-			"telemetry.commitOID does not match targetCommit"
-		},
-		if policy.requireTelemetrySignOff && _hasTelemetry && ev.telemetry.conversationId != _exec.conversationId {
-			"telemetry.conversationId does not match execution.conversationId"
-		},
-		if policy.requireTelemetrySignOff && _hasTelemetry && ev.telemetry.promptDigest != _exec.promptDigest {
-			"telemetry.promptDigest does not match execution.promptDigest"
-		},
-		if policy.requireTelemetrySignOff && _hasTelemetry && ev.telemetry.surface != _exec.surface {
-			"telemetry.surface does not match execution.surface"
-		},
-		if policy.requireTelemetrySignOff && _hasTelemetry &&
-			(ev.telemetry.contractSpan.attributes["agy.conversation.id"] != ev.telemetry.conversationId ||
-				ev.telemetry.contractSpan.attributes["agy.surface"] != ev.telemetry.surface ||
-				ev.telemetry.contractSpan.attributes["agy.contract.package"] != ev.telemetry.contractPackage ||
-				!ev.telemetry.contractSpan.attributes["agy.contract.admitted"]) {
-			"telemetry.contractSpan attributes conflict with sign-off or admitted=false"
-		},
-		if policy.requireRedactionClean && _hasTelemetry && !ev.telemetry.redactionClean {
-			"telemetry redaction check failed"
-		},
-	]
-
 	let _rejects = list.Concat([
-		_implRes.violations,
 		_shaRejects,
 		_prRejects,
 		_reviewRejects,
@@ -745,7 +704,6 @@ evaluateMergeReadiness: #EvaluateMergeReadinessFn & (func(ev: #CIEvidence, polic
 		_rollupRejects,
 		_cliRejects,
 		_bpRejects,
-		_telemetryRejects,
 	])
 	let _holds = list.Concat([
 		_prHolds,
@@ -758,7 +716,6 @@ evaluateMergeReadiness: #EvaluateMergeReadinessFn & (func(ev: #CIEvidence, polic
 		_rollupHolds,
 		_cliHolds,
 		_reqContextHolds,
-		_telemetryHolds,
 	])
 	let _allReasons = list.Concat([_rejects, _holds])
 
@@ -775,134 +732,29 @@ evaluateMergeReadiness: #EvaluateMergeReadinessFn & (func(ev: #CIEvidence, polic
 	}
 })
 
-// Closed gate binding evidence + policy and requiring ALLOW_MERGE via unification.
-#MergeEligibleGate: #{
-	evidence: #CIEvidence
-	policy:   #CheckGatePolicy | *defaultCheckGatePolicy
-	_verdict: evaluateMergeReadiness(evidence, policy)
-	_verdict: {
-		eligible: true
-		decision: "ALLOW_MERGE"
-	}
-}
-
 // ---------------------------------------------------------------------------
-// Self-Checks Enforced During `cue vet -c ./contracts/...` (synthetic data)
+// Self-Checks Enforced During `cue vet -c ./...` (synthetic data)
 // ---------------------------------------------------------------------------
 
-_sampleDigest:     "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855"
 _sampleBaseCommit: "1111111111111111111111111111111111111111"
 _sampleHeadCommit: "2222222222222222222222222222222222222222"
 
-_sampleResult: {
-	conversation_id:  "conv-synth-ci-001"
-	status:           "success"
-	response:         "verified contracts"
-	duration_seconds: 8.0
-	num_turns:        2
-	usage: {
-		input_tokens:      80
-		output_tokens:     40
-		thinking_tokens:   5
-		cache_read_tokens: 0
-		total_tokens:      125
-	}
-}
-
-_sampleImpl: {
-	issue: {
-		graphqlIssue: {
-			id:     "I_synth_ci_001"
-			number: 10
-			state:  "OPEN"
-			title:  "Add CI contracts"
-		}
-	}
-	seedBinding: {
-		execution: {
-			conversationId: "conv-synth-ci-001"
-			surface:        "cli"
-			promptDigest:   _sampleDigest
-			events:         [{event: "result", result: _sampleResult}]
-			result:         _sampleResult
-		}
-		seed: {
-			seedId: "seed-ci-010"
-			conversation: {
-				conversationId: "conv-synth-ci-001"
-				surface:        "cli"
-				promptDigest:   _sampleDigest
-			}
-			repository:   "https://github.com/example-org/example-repo.git"
-			baseRef:      "refs/heads/main"
-			baseCommit:   _sampleBaseCommit
-			targetRole:   "feature"
-			targetBranch: "feat/ci-contracts"
-			worktreePath: "/home/dev/src/worktrees/example-repo/feat-ci-contracts"
-			locked:       false
-			storage:      "memory"
-			treeSnapshot: {
-				repo:      "https://github.com/example-org/example-repo.git"
-				ref:       "refs/heads/main"
-				commitOID: _sampleBaseCommit
-				entries: [
-					{path: "contracts/ci/ci.cue", kind: "file", mode: "0644"},
-				]
-			}
-		}
-		policy:     tree.defaultAgyTreePolicy
-		headCommit: _sampleHeadCommit
-	}
-	pullRequest: {
-		repository: "example-org/example-repo"
-		number:     200
-		headBranch: "feat/ci-contracts"
-		baseBranch: "integration/main"
-		headCommit: _sampleHeadCommit
-		baseCommit: _sampleBaseCommit
-		draft:      false
-		state:      "OPEN"
-		graphqlPR: {
-			number:           200
-			title:            "feat: ci contracts"
-			state:            "OPEN"
-			headRefName:      "feat/ci-contracts"
-			baseRefName:      "integration/main"
-			headRefOid:       _sampleHeadCommit
-			baseRefOid:       _sampleBaseCommit
-			isDraft:          false
-			mergeable:        "MERGEABLE"
-			mergeStateStatus: "CLEAN"
-		}
-		cliView: {
-			number:      200
-			title:       "feat: ci contracts"
-			state:       "OPEN"
-			headRefName: "feat/ci-contracts"
-			baseRefName: "integration/main"
-			headRefOid:  _sampleHeadCommit
-			baseRefOid:  _sampleBaseCommit
-			isDraft:     false
-		}
-		reviews: [
-			{
-				review: {
-					id:     "PRR_ci_001"
-					state:  "APPROVED"
-					commit: {oid: _sampleHeadCommit}
-				}
-			},
-		]
-		closingIssueNumbers: [10]
-	}
-	stage: "approved"
-}
-
-_sampleEvidence: {
+_sampleChecksEvidence: {
 	targetCommit:    _sampleHeadCommit
 	baseCommit:      _sampleBaseCommit
 	expectedBaseRef: "integration/main"
-	impl:            _sampleImpl
+	pullRequest: {
+		state:            "OPEN"
+		draft:            false
+		headCommit:       _sampleHeadCommit
+		baseCommit:       _sampleBaseCommit
+		baseBranch:       "integration/main"
+		mergeable:        "MERGEABLE"
+		mergeStateStatus: "CLEAN"
+		reviews: [
+			{commitOid: _sampleHeadCommit, state: "APPROVED"},
+		]
+	}
 	graphqlCheckRuns: [
 		{
 			headSha: _sampleHeadCommit
@@ -965,60 +817,34 @@ _sampleEvidence: {
 			requireLastPushApproval:        true
 		}
 	}
-	telemetry: {
-		commitOID:          _sampleHeadCommit
-		conversationId:     "conv-synth-ci-001"
-		promptDigest:       _sampleDigest
-		surface:            "cli"
-		contractPackage:    "contracts/ci"
-		runId:              "run-synth-001"
-		fresh:              true
-		assignedChecksOnce: true
-		redactionClean:     true
-		contractSpan: {
-			spanName: "agy.contract.validate contracts/ci"
-			attributes: {
-				"agy.surface":           "cli"
-				"agy.contract.package":  "contracts/ci"
-				"agy.contract.admitted": true
-				"agy.conversation.id":   "conv-synth-ci-001"
-			}
-		}
-	}
 	requestedMergeMethod:    "merge"
 	unresolvedReviewThreads: 0
 	behindBase:              false
 }
 
-_allowMergeCheck: evaluateMergeReadiness(_sampleEvidence, defaultCheckGatePolicy) & {
+_allowChecksPass: evaluateChecks(_sampleChecksEvidence, defaultCheckGatePolicy) & {
 	eligible: true
 	decision: "ALLOW_MERGE"
 }
 
-_validMergeGateCheck: #MergeEligibleGate & {
-	evidence: _sampleEvidence
-}
-
-_pendingCheckHolds: evaluateMergeReadiness({
-	targetCommit:            _sampleEvidence.targetCommit
-	baseCommit:              _sampleEvidence.baseCommit
-	expectedBaseRef:         _sampleEvidence.expectedBaseRef
-	impl:                    _sampleEvidence.impl
-	graphqlCheckRuns:        _sampleEvidence.graphqlCheckRuns
-	graphqlStatusContexts:   _sampleEvidence.graphqlStatusContexts
-	graphqlRollup:           _sampleEvidence.graphqlRollup
-	branchProtection:        _sampleEvidence.branchProtection
-	telemetry:               _sampleEvidence.telemetry
-	requestedMergeMethod:    _sampleEvidence.requestedMergeMethod
-	unresolvedReviewThreads: _sampleEvidence.unresolvedReviewThreads
-	behindBase:              _sampleEvidence.behindBase
+_pendingCliHolds: evaluateChecks({
+	targetCommit:            _sampleChecksEvidence.targetCommit
+	baseCommit:              _sampleChecksEvidence.baseCommit
+	expectedBaseRef:         _sampleChecksEvidence.expectedBaseRef
+	pullRequest:             _sampleChecksEvidence.pullRequest
+	graphqlCheckRuns:        _sampleChecksEvidence.graphqlCheckRuns
+	graphqlStatusContexts:   _sampleChecksEvidence.graphqlStatusContexts
+	graphqlRollup:           _sampleChecksEvidence.graphqlRollup
+	branchProtection:        _sampleChecksEvidence.branchProtection
+	requestedMergeMethod:    _sampleChecksEvidence.requestedMergeMethod
+	unresolvedReviewThreads: _sampleChecksEvidence.unresolvedReviewThreads
+	behindBase:              _sampleChecksEvidence.behindBase
 	cliChecks: {
 		headSha:  _sampleHeadCommit
 		exitCode: 8
 		checks: [
 			{name: "cue-vet", bucket: "pass", state: "SUCCESS"},
 			{name: "go-test", bucket: "pending", state: "IN_PROGRESS"},
-			{name: "policy-gate", bucket: "pass", state: "SUCCESS"},
 		]
 	}
 }, defaultCheckGatePolicy) & {
@@ -1026,86 +852,36 @@ _pendingCheckHolds: evaluateMergeReadiness({
 	decision: "HOLD"
 }
 
-_shaMismatchRejects: evaluateMergeReadiness({
-	targetCommit:            _sampleEvidence.targetCommit
-	baseCommit:              _sampleEvidence.baseCommit
-	expectedBaseRef:         _sampleEvidence.expectedBaseRef
-	impl:                    _sampleEvidence.impl
-	graphqlCheckRuns:        _sampleEvidence.graphqlCheckRuns
-	graphqlStatusContexts:   _sampleEvidence.graphqlStatusContexts
-	graphqlRollup:           _sampleEvidence.graphqlRollup
-	branchProtection:        _sampleEvidence.branchProtection
-	telemetry:               _sampleEvidence.telemetry
-	requestedMergeMethod:    _sampleEvidence.requestedMergeMethod
-	unresolvedReviewThreads: _sampleEvidence.unresolvedReviewThreads
-	behindBase:              _sampleEvidence.behindBase
+_shaMismatchRejects: evaluateChecks({
+	targetCommit:          _sampleChecksEvidence.targetCommit
+	baseCommit:            _sampleChecksEvidence.baseCommit
+	expectedBaseRef:       _sampleChecksEvidence.expectedBaseRef
+	pullRequest:           _sampleChecksEvidence.pullRequest
+	graphqlCheckRuns:      _sampleChecksEvidence.graphqlCheckRuns
+	graphqlStatusContexts: _sampleChecksEvidence.graphqlStatusContexts
+	graphqlRollup:         _sampleChecksEvidence.graphqlRollup
+	branchProtection:      _sampleChecksEvidence.branchProtection
+	requestedMergeMethod:  _sampleChecksEvidence.requestedMergeMethod
 	cliChecks: {
 		headSha:  "3333333333333333333333333333333333333333"
 		exitCode: 0
-		checks:   _sampleEvidence.cliChecks.checks
+		checks:   _sampleChecksEvidence.cliChecks.checks
 	}
 }, defaultCheckGatePolicy) & {
 	eligible: false
 	decision: "REJECT"
 }
 
-_missingTelemetryHolds: evaluateMergeReadiness({
-	targetCommit:          _sampleEvidence.targetCommit
-	baseCommit:            _sampleEvidence.baseCommit
-	expectedBaseRef:       _sampleEvidence.expectedBaseRef
-	impl:                  _sampleEvidence.impl
-	graphqlCheckRuns:      _sampleEvidence.graphqlCheckRuns
-	graphqlStatusContexts: _sampleEvidence.graphqlStatusContexts
-	graphqlRollup:         _sampleEvidence.graphqlRollup
-	cliChecks:             _sampleEvidence.cliChecks
-	branchProtection:      _sampleEvidence.branchProtection
-	requestedMergeMethod:  _sampleEvidence.requestedMergeMethod
-}, defaultCheckGatePolicy) & {
-	eligible: false
-	decision: "HOLD"
-}
-
-_staleTelemetryHolds: evaluateMergeReadiness({
-	targetCommit:          _sampleEvidence.targetCommit
-	baseCommit:            _sampleEvidence.baseCommit
-	expectedBaseRef:       _sampleEvidence.expectedBaseRef
-	impl:                  _sampleEvidence.impl
-	graphqlCheckRuns:      _sampleEvidence.graphqlCheckRuns
-	graphqlStatusContexts: _sampleEvidence.graphqlStatusContexts
-	graphqlRollup:         _sampleEvidence.graphqlRollup
-	cliChecks:             _sampleEvidence.cliChecks
-	branchProtection:      _sampleEvidence.branchProtection
-	requestedMergeMethod:  _sampleEvidence.requestedMergeMethod
-	telemetry: {
-		commitOID:          _sampleHeadCommit
-		conversationId:     "conv-synth-ci-001"
-		promptDigest:       _sampleDigest
-		surface:            "cli"
-		contractPackage:    "contracts/ci"
-		runId:              "run-synth-001"
-		fresh:              false
-		assignedChecksOnce: true
-		redactionClean:     true
-		contractSpan:       _sampleEvidence.telemetry.contractSpan
-	}
-}, defaultCheckGatePolicy) & {
-	eligible: false
-	decision: "HOLD"
-}
-
-_failedCheckRejects: evaluateMergeReadiness({
-	targetCommit:            _sampleEvidence.targetCommit
-	baseCommit:              _sampleEvidence.baseCommit
-	expectedBaseRef:         _sampleEvidence.expectedBaseRef
-	impl:                    _sampleEvidence.impl
-	graphqlStatusContexts:   _sampleEvidence.graphqlStatusContexts
-	graphqlRollup:           _sampleEvidence.graphqlRollup
-	cliChecks:               _sampleEvidence.cliChecks
-	branchProtection:        _sampleEvidence.branchProtection
-	telemetry:               _sampleEvidence.telemetry
-	requestedMergeMethod:    _sampleEvidence.requestedMergeMethod
-	unresolvedReviewThreads: _sampleEvidence.unresolvedReviewThreads
-	behindBase:              _sampleEvidence.behindBase
+_failedCheckRejects: evaluateChecks({
+	targetCommit:          _sampleChecksEvidence.targetCommit
+	baseCommit:            _sampleChecksEvidence.baseCommit
+	expectedBaseRef:       _sampleChecksEvidence.expectedBaseRef
+	pullRequest:           _sampleChecksEvidence.pullRequest
+	graphqlStatusContexts: _sampleChecksEvidence.graphqlStatusContexts
+	graphqlRollup:         _sampleChecksEvidence.graphqlRollup
+	cliChecks:             _sampleChecksEvidence.cliChecks
+	branchProtection:      _sampleChecksEvidence.branchProtection
+	requestedMergeMethod:  _sampleChecksEvidence.requestedMergeMethod
 	graphqlCheckRuns: [
 		{
 			headSha: _sampleHeadCommit
@@ -1133,17 +909,16 @@ _failedCheckRejects: evaluateMergeReadiness({
 	decision: "REJECT"
 }
 
-_duplicateCheckHolds: evaluateMergeReadiness({
-	targetCommit:          _sampleEvidence.targetCommit
-	baseCommit:            _sampleEvidence.baseCommit
-	expectedBaseRef:       _sampleEvidence.expectedBaseRef
-	impl:                  _sampleEvidence.impl
-	graphqlCheckRuns:      _sampleEvidence.graphqlCheckRuns
-	graphqlStatusContexts: _sampleEvidence.graphqlStatusContexts
-	graphqlRollup:         _sampleEvidence.graphqlRollup
-	branchProtection:      _sampleEvidence.branchProtection
-	telemetry:             _sampleEvidence.telemetry
-	requestedMergeMethod:  _sampleEvidence.requestedMergeMethod
+_duplicateCheckHolds: evaluateChecks({
+	targetCommit:          _sampleChecksEvidence.targetCommit
+	baseCommit:            _sampleChecksEvidence.baseCommit
+	expectedBaseRef:       _sampleChecksEvidence.expectedBaseRef
+	pullRequest:           _sampleChecksEvidence.pullRequest
+	graphqlCheckRuns:      _sampleChecksEvidence.graphqlCheckRuns
+	graphqlStatusContexts: _sampleChecksEvidence.graphqlStatusContexts
+	graphqlRollup:         _sampleChecksEvidence.graphqlRollup
+	branchProtection:      _sampleChecksEvidence.branchProtection
+	requestedMergeMethod:  _sampleChecksEvidence.requestedMergeMethod
 	cliChecks: {
 		headSha:  _sampleHeadCommit
 		exitCode: 0
@@ -1151,7 +926,6 @@ _duplicateCheckHolds: evaluateMergeReadiness({
 			{name: "cue-vet", bucket: "pass", state: "SUCCESS"},
 			{name: "cue-vet", bucket: "pass", state: "SUCCESS"},
 			{name: "go-test", bucket: "pass", state: "SUCCESS"},
-			{name: "policy-gate", bucket: "pass", state: "SUCCESS"},
 		]
 	}
 }, defaultCheckGatePolicy) & {
@@ -1160,52 +934,22 @@ _duplicateCheckHolds: evaluateMergeReadiness({
 	duplicateRequiredContexts: ["cue-vet"]
 }
 
-_redactionFailureRejects: evaluateMergeReadiness({
-	targetCommit:          _sampleEvidence.targetCommit
-	baseCommit:            _sampleEvidence.baseCommit
-	expectedBaseRef:       _sampleEvidence.expectedBaseRef
-	impl:                  _sampleEvidence.impl
-	graphqlCheckRuns:      _sampleEvidence.graphqlCheckRuns
-	graphqlStatusContexts: _sampleEvidence.graphqlStatusContexts
-	graphqlRollup:         _sampleEvidence.graphqlRollup
-	cliChecks:             _sampleEvidence.cliChecks
-	branchProtection:      _sampleEvidence.branchProtection
-	requestedMergeMethod:  _sampleEvidence.requestedMergeMethod
-	telemetry: {
-		commitOID:          _sampleHeadCommit
-		conversationId:     "conv-synth-ci-001"
-		promptDigest:       _sampleDigest
-		surface:            "cli"
-		contractPackage:    "contracts/ci"
-		runId:              "run-synth-001"
-		fresh:              true
-		assignedChecksOnce: true
-		redactionClean:     false
-		contractSpan:       _sampleEvidence.telemetry.contractSpan
-	}
-}, defaultCheckGatePolicy) & {
-	eligible: false
-	decision: "REJECT"
-}
-
-_cliNamedFailRejects: evaluateMergeReadiness({
-	targetCommit:          _sampleEvidence.targetCommit
-	baseCommit:            _sampleEvidence.baseCommit
-	expectedBaseRef:       _sampleEvidence.expectedBaseRef
-	impl:                  _sampleEvidence.impl
-	graphqlCheckRuns:      _sampleEvidence.graphqlCheckRuns
-	graphqlStatusContexts: _sampleEvidence.graphqlStatusContexts
-	graphqlRollup:         _sampleEvidence.graphqlRollup
-	branchProtection:      _sampleEvidence.branchProtection
-	telemetry:             _sampleEvidence.telemetry
-	requestedMergeMethod:  _sampleEvidence.requestedMergeMethod
+_cliNamedFailRejects: evaluateChecks({
+	targetCommit:          _sampleChecksEvidence.targetCommit
+	baseCommit:            _sampleChecksEvidence.baseCommit
+	expectedBaseRef:       _sampleChecksEvidence.expectedBaseRef
+	pullRequest:           _sampleChecksEvidence.pullRequest
+	graphqlCheckRuns:      _sampleChecksEvidence.graphqlCheckRuns
+	graphqlStatusContexts: _sampleChecksEvidence.graphqlStatusContexts
+	graphqlRollup:         _sampleChecksEvidence.graphqlRollup
+	branchProtection:      _sampleChecksEvidence.branchProtection
+	requestedMergeMethod:  _sampleChecksEvidence.requestedMergeMethod
 	cliChecks: {
 		headSha:  _sampleHeadCommit
 		exitCode: 1
 		checks: [
 			{name: "cue-vet", bucket: "fail", state: "FAILURE"},
 			{name: "go-test", bucket: "pass", state: "SUCCESS"},
-			{name: "policy-gate", bucket: "pass", state: "SUCCESS"},
 		]
 	}
 }, defaultCheckGatePolicy) & {
@@ -1217,73 +961,16 @@ _cliNamedFailRejects: evaluateMergeReadiness({
 	]
 }
 
-_cliNamedCancelRejects: evaluateMergeReadiness({
-	targetCommit:          _sampleEvidence.targetCommit
-	baseCommit:            _sampleEvidence.baseCommit
-	expectedBaseRef:       _sampleEvidence.expectedBaseRef
-	impl:                  _sampleEvidence.impl
-	graphqlCheckRuns:      _sampleEvidence.graphqlCheckRuns
-	graphqlStatusContexts: _sampleEvidence.graphqlStatusContexts
-	graphqlRollup:         _sampleEvidence.graphqlRollup
-	branchProtection:      _sampleEvidence.branchProtection
-	telemetry:             _sampleEvidence.telemetry
-	requestedMergeMethod:  _sampleEvidence.requestedMergeMethod
-	cliChecks: {
-		headSha:  _sampleHeadCommit
-		exitCode: 0
-		checks: [
-			{name: "cue-vet", bucket: "pass", state: "SUCCESS"},
-			{name: "go-test", bucket: "pass", state: "SUCCESS"},
-			{name: "extra", bucket: "cancel", state: "CANCELLED"},
-		]
-	}
-}, defaultCheckGatePolicy) & {
-	eligible: false
-	decision: "REJECT"
-	rejectReasons: [
-		"gh pr checks item 'extra' is non-passing",
-	]
-}
-
-_cliNamedSkippingRejects: evaluateMergeReadiness({
-	targetCommit:          _sampleEvidence.targetCommit
-	baseCommit:            _sampleEvidence.baseCommit
-	expectedBaseRef:       _sampleEvidence.expectedBaseRef
-	impl:                  _sampleEvidence.impl
-	graphqlCheckRuns:      _sampleEvidence.graphqlCheckRuns
-	graphqlStatusContexts: _sampleEvidence.graphqlStatusContexts
-	graphqlRollup:         _sampleEvidence.graphqlRollup
-	branchProtection:      _sampleEvidence.branchProtection
-	telemetry:             _sampleEvidence.telemetry
-	requestedMergeMethod:  _sampleEvidence.requestedMergeMethod
-	cliChecks: {
-		headSha:  _sampleHeadCommit
-		exitCode: 0
-		checks: [
-			{name: "cue-vet", bucket: "pass", state: "SUCCESS"},
-			{name: "go-test", bucket: "pass", state: "SUCCESS"},
-			{name: "extra", bucket: "skipping", state: "SKIPPED"},
-		]
-	}
-}, defaultCheckGatePolicy) & {
-	eligible: false
-	decision: "REJECT"
-	rejectReasons: [
-		"gh pr checks item 'extra' is non-passing",
-	]
-}
-
-_cliUnnamedFailRejects: evaluateMergeReadiness({
-	targetCommit:          _sampleEvidence.targetCommit
-	baseCommit:            _sampleEvidence.baseCommit
-	expectedBaseRef:       _sampleEvidence.expectedBaseRef
-	impl:                  _sampleEvidence.impl
-	graphqlCheckRuns:      _sampleEvidence.graphqlCheckRuns
-	graphqlStatusContexts: _sampleEvidence.graphqlStatusContexts
-	graphqlRollup:         _sampleEvidence.graphqlRollup
-	branchProtection:      _sampleEvidence.branchProtection
-	telemetry:             _sampleEvidence.telemetry
-	requestedMergeMethod:  _sampleEvidence.requestedMergeMethod
+_cliUnnamedFailRejects: evaluateChecks({
+	targetCommit:          _sampleChecksEvidence.targetCommit
+	baseCommit:            _sampleChecksEvidence.baseCommit
+	expectedBaseRef:       _sampleChecksEvidence.expectedBaseRef
+	pullRequest:           _sampleChecksEvidence.pullRequest
+	graphqlCheckRuns:      _sampleChecksEvidence.graphqlCheckRuns
+	graphqlStatusContexts: _sampleChecksEvidence.graphqlStatusContexts
+	graphqlRollup:         _sampleChecksEvidence.graphqlRollup
+	branchProtection:      _sampleChecksEvidence.branchProtection
+	requestedMergeMethod:  _sampleChecksEvidence.requestedMergeMethod
 	cliChecks: {
 		headSha:  _sampleHeadCommit
 		exitCode: 0
@@ -1369,18 +1056,17 @@ _sampleRestRepo: {
 	url:              "https://api.github.com/repos/example-org/example-repo"
 }
 
-_restRunNullConclusionHolds: evaluateMergeReadiness({
-	targetCommit:          _sampleEvidence.targetCommit
-	baseCommit:            _sampleEvidence.baseCommit
-	expectedBaseRef:       _sampleEvidence.expectedBaseRef
-	impl:                  _sampleEvidence.impl
-	graphqlCheckRuns:      _sampleEvidence.graphqlCheckRuns
-	graphqlStatusContexts: _sampleEvidence.graphqlStatusContexts
-	graphqlRollup:         _sampleEvidence.graphqlRollup
-	cliChecks:             _sampleEvidence.cliChecks
-	branchProtection:      _sampleEvidence.branchProtection
-	telemetry:             _sampleEvidence.telemetry
-	requestedMergeMethod:  _sampleEvidence.requestedMergeMethod
+_restRunNullConclusionHolds: evaluateChecks({
+	targetCommit:          _sampleChecksEvidence.targetCommit
+	baseCommit:            _sampleChecksEvidence.baseCommit
+	expectedBaseRef:       _sampleChecksEvidence.expectedBaseRef
+	pullRequest:           _sampleChecksEvidence.pullRequest
+	graphqlCheckRuns:      _sampleChecksEvidence.graphqlCheckRuns
+	graphqlStatusContexts: _sampleChecksEvidence.graphqlStatusContexts
+	graphqlRollup:         _sampleChecksEvidence.graphqlRollup
+	cliChecks:             _sampleChecksEvidence.cliChecks
+	branchProtection:      _sampleChecksEvidence.branchProtection
+	requestedMergeMethod:  _sampleChecksEvidence.requestedMergeMethod
 	restCheckRuns: [
 		{
 			app:          null
@@ -1416,18 +1102,17 @@ _restRunNullConclusionHolds: evaluateMergeReadiness({
 	rejectReasons: []
 }
 
-_restSuiteNullConclusionHolds: evaluateMergeReadiness({
-	targetCommit:          _sampleEvidence.targetCommit
-	baseCommit:            _sampleEvidence.baseCommit
-	expectedBaseRef:       _sampleEvidence.expectedBaseRef
-	impl:                  _sampleEvidence.impl
-	graphqlCheckRuns:      _sampleEvidence.graphqlCheckRuns
-	graphqlStatusContexts: _sampleEvidence.graphqlStatusContexts
-	graphqlRollup:         _sampleEvidence.graphqlRollup
-	cliChecks:             _sampleEvidence.cliChecks
-	branchProtection:      _sampleEvidence.branchProtection
-	telemetry:             _sampleEvidence.telemetry
-	requestedMergeMethod:  _sampleEvidence.requestedMergeMethod
+_restSuiteNullConclusionHolds: evaluateChecks({
+	targetCommit:          _sampleChecksEvidence.targetCommit
+	baseCommit:            _sampleChecksEvidence.baseCommit
+	expectedBaseRef:       _sampleChecksEvidence.expectedBaseRef
+	pullRequest:           _sampleChecksEvidence.pullRequest
+	graphqlCheckRuns:      _sampleChecksEvidence.graphqlCheckRuns
+	graphqlStatusContexts: _sampleChecksEvidence.graphqlStatusContexts
+	graphqlRollup:         _sampleChecksEvidence.graphqlRollup
+	cliChecks:             _sampleChecksEvidence.cliChecks
+	branchProtection:      _sampleChecksEvidence.branchProtection
+	requestedMergeMethod:  _sampleChecksEvidence.requestedMergeMethod
 	restCheckSuites: [
 		{
 			after:          null

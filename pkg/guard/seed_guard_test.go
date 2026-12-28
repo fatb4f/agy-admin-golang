@@ -19,9 +19,9 @@ const (
 func loadRepoGuard(t *testing.T) *guard.Guard {
 	t.Helper()
 	repoRoot := filepath.Join("..", "..")
-	g, err := guard.LoadSeedFlowContracts(os.DirFS(repoRoot))
+	g, err := guard.LoadBasicWorkflowContracts(os.DirFS(repoRoot))
 	if err != nil {
-		t.Fatalf("LoadSeedFlowContracts: %v", err)
+		t.Fatalf("LoadBasicWorkflowContracts: %v", err)
 	}
 	return g
 }
@@ -36,6 +36,10 @@ func mustJSON(t *testing.T, v any) []byte {
 }
 
 func sampleSeed(role, branch string, locked bool) map[string]any {
+	baseRef := "refs/heads/integration/main"
+	if role == "integration" || role == "seed" {
+		baseRef = "refs/heads/main"
+	}
 	return map[string]any{
 		"seedId": "seed-unit-001",
 		"conversation": map[string]any{
@@ -44,7 +48,7 @@ func sampleSeed(role, branch string, locked bool) map[string]any {
 			"promptDigest":   testDigest,
 		},
 		"repository":   "https://github.com/example-org/example-repo.git",
-		"baseRef":      "refs/heads/main",
+		"baseRef":      baseRef,
 		"baseCommit":   testBaseCommit,
 		"targetRole":   role,
 		"targetBranch": branch,
@@ -53,12 +57,20 @@ func sampleSeed(role, branch string, locked bool) map[string]any {
 		"storage":      "memory",
 		"treeSnapshot": map[string]any{
 			"repo":      "https://github.com/example-org/example-repo.git",
-			"ref":       "refs/heads/main",
+			"ref":       baseRef,
 			"commitOID": testBaseCommit,
 			"entries": []map[string]any{
-				{"path": "contracts/ci/ci.cue", "kind": "file", "mode": "0644"},
+				{"path": "contracts/basic_workflow/main.cue", "kind": "file", "mode": "0644"},
 			},
 		},
+	}
+}
+
+func sampleMilestone() map[string]any {
+	return map[string]any{
+		"number": 1,
+		"state":  "OPEN",
+		"title":  "Basic Workflow Contracts",
 	}
 }
 
@@ -78,15 +90,13 @@ func sampleEnvelope() map[string]any {
 		},
 	}
 	return map[string]any{
-		"issue": map[string]any{
-			"graphqlIssue": map[string]any{
-				"id":     "I_unit_001",
-				"number": 7,
-				"state":  "OPEN",
-				"title":  "Unit test issue",
+		"conversation": map[string]any{
+			"seedId": "seed-unit-001",
+			"conversation": map[string]any{
+				"conversationId": "conv-unit-001",
+				"surface":        "cli",
+				"promptDigest":   testDigest,
 			},
-		},
-		"seedBinding": map[string]any{
 			"execution": map[string]any{
 				"conversationId": "conv-unit-001",
 				"surface":        "cli",
@@ -96,8 +106,37 @@ func sampleEnvelope() map[string]any {
 				},
 				"result": result,
 			},
-			"seed":       sampleSeed("feature", "feat/unit-guard", false),
 			"headCommit": testHeadCommit,
+		},
+		"planning": map[string]any{
+			"milestone": map[string]any{
+				"graphqlMilestone": sampleMilestone(),
+			},
+			"parentIssue": map[string]any{
+				"graphqlIssue": map[string]any{
+					"id":     "I_unit_001",
+					"number": 7,
+					"state":  "OPEN",
+					"title":  "Unit test issue",
+				},
+				"milestone": sampleMilestone(),
+			},
+			"subIssues": []map[string]any{
+				{
+					"parentIssueNumber": 7,
+					"graphqlIssue": map[string]any{
+						"id":     "I_unit_002",
+						"number": 8,
+						"state":  "OPEN",
+						"title":  "Unit sub-issue",
+					},
+					"milestone": sampleMilestone(),
+				},
+			},
+			"activeSubIssueNumber": 8,
+		},
+		"worktree": map[string]any{
+			"seed": sampleSeed("feature", "feat/unit-guard", false),
 		},
 		"pullRequest": map[string]any{
 			"repository": "example-org/example-repo",
@@ -139,16 +178,30 @@ func sampleEnvelope() map[string]any {
 					},
 				},
 			},
-			"closingIssueNumbers": []int{7},
+			"closingIssueNumbers": []int{8},
 		},
-		"stage": "approved",
+		"status": "approved",
 		"telemetrySpan": map[string]any{
-			"spanName": "agy.contract.validate contracts/implementation",
+			"spanName": "agy.contract.validate contracts/basic_workflow",
 			"attributes": map[string]any{
 				"agy.surface":           "cli",
-				"agy.contract.package":  "contracts/implementation",
+				"agy.contract.package":  "contracts/basic_workflow",
 				"agy.contract.admitted": true,
 				"agy.conversation.id":   "conv-unit-001",
+			},
+		},
+		"stageSpans": []map[string]any{
+			{
+				"stage": "conversation",
+				"span": map[string]any{
+					"spanName": "agy.workflow.conversation conv-unit-001",
+					"attributes": map[string]any{
+						"agy.surface":                    "cli",
+						"agy.conversation.id":            "conv-unit-001",
+						"agy.conversation.prompt_digest": testDigest,
+						"agy.workflow.stage":             "conversation",
+					},
+				},
 			},
 		},
 	}
@@ -159,7 +212,7 @@ func sampleEvidence() map[string]any {
 		"targetCommit":    testHeadCommit,
 		"baseCommit":      testBaseCommit,
 		"expectedBaseRef": "integration/main",
-		"impl":            sampleEnvelope(),
+		"workflow":        sampleEnvelope(),
 		"graphqlCheckRuns": []map[string]any{
 			{
 				"headSha": testHeadCommit,
@@ -212,16 +265,16 @@ func sampleEvidence() map[string]any {
 			"conversationId":     "conv-unit-001",
 			"promptDigest":       testDigest,
 			"surface":            "cli",
-			"contractPackage":    "contracts/ci",
+			"contractPackage":    "contracts/basic_workflow",
 			"runId":              "run-unit-001",
 			"fresh":              true,
 			"assignedChecksOnce": true,
 			"redactionClean":     true,
 			"contractSpan": map[string]any{
-				"spanName": "agy.contract.validate contracts/ci",
+				"spanName": "agy.contract.validate contracts/basic_workflow",
 				"attributes": map[string]any{
 					"agy.surface":           "cli",
-					"agy.contract.package":  "contracts/ci",
+					"agy.contract.package":  "contracts/basic_workflow",
 					"agy.contract.admitted": true,
 					"agy.conversation.id":   "conv-unit-001",
 				},
@@ -292,8 +345,8 @@ func TestGuardNilAndMissingPackagesFailClosed(t *testing.T) {
 			if _, err := tc.g.ValidateWorktreeTopology([]byte(`{}`), nil); err == nil {
 				t.Fatalf("ValidateWorktreeTopology expected error, got nil")
 			}
-			if _, err := tc.g.ValidateImplementation([]byte(`{}`)); err == nil {
-				t.Fatalf("ValidateImplementation expected error, got nil")
+			if _, err := tc.g.ValidateBasicWorkflow([]byte(`{}`)); err == nil {
+				t.Fatalf("ValidateBasicWorkflow expected error, got nil")
 			}
 			if _, err := tc.g.EvaluateMergeReadiness([]byte(`{}`), nil); err == nil {
 				t.Fatalf("EvaluateMergeReadiness expected error, got nil")
@@ -373,8 +426,8 @@ func TestGuardStrictJSONAndClosednessFailClosed(t *testing.T) {
 		if _, err := g.ValidateWorktreeTopology(raw, nil); err == nil {
 			t.Fatalf("ValidateWorktreeTopology accepted invalid input %q", string(raw))
 		}
-		if _, err := g.ValidateImplementation(raw); err == nil {
-			t.Fatalf("ValidateImplementation accepted invalid input %q", string(raw))
+		if _, err := g.ValidateBasicWorkflow(raw); err == nil {
+			t.Fatalf("ValidateBasicWorkflow accepted invalid input %q", string(raw))
 		}
 		if _, err := g.EvaluateMergeReadiness(raw, nil); err == nil {
 			t.Fatalf("EvaluateMergeReadiness accepted invalid input %q", string(raw))
@@ -414,7 +467,7 @@ func TestGuardStrictJSONAndClosednessFailClosed(t *testing.T) {
 	}
 }
 
-func TestGuardLoadSeedFlowContractsFromFS(t *testing.T) {
+func TestGuardLoadBasicWorkflowContractsFromFS(t *testing.T) {
 	g := loadRepoGuard(t)
 
 	verdict, err := g.AdmitWorktreeSeed(mustJSON(t, sampleSeed("integration", "integration/main", true)), nil)
@@ -433,13 +486,78 @@ func TestGuardLoadSeedFlowContractsFromFS(t *testing.T) {
 		t.Fatalf("expected unlocked integration seed rejected, got %+v", unlocked)
 	}
 
-	implVerdict, err := g.ValidateImplementation(mustJSON(t, sampleEnvelope()))
+	wfVerdict, err := g.ValidateBasicWorkflow(mustJSON(t, sampleEnvelope()))
 	if err != nil {
-		t.Fatalf("ValidateImplementation valid: %v", err)
+		t.Fatalf("ValidateBasicWorkflow valid: %v", err)
 	}
-	if !implVerdict.OK || len(implVerdict.Violations) != 0 {
-		t.Fatalf("expected ok=true, got %+v", implVerdict)
+	if !wfVerdict.OK || len(wfVerdict.Violations) != 0 {
+		t.Fatalf("expected ok=true, got %+v", wfVerdict)
 	}
+
+	t.Run("missing_parent_milestone_rejected", func(t *testing.T) {
+		env := sampleEnvelope()
+		parent := env["planning"].(map[string]any)["parentIssue"].(map[string]any)
+		delete(parent, "milestone")
+		v, err := g.ValidateBasicWorkflow(mustJSON(t, env))
+		if err != nil {
+			t.Fatalf("ValidateBasicWorkflow missing milestone error: %v", err)
+		}
+		if v.OK || len(v.Violations) == 0 {
+			t.Fatalf("expected missing parent milestone rejected, got %+v", v)
+		}
+	})
+
+	t.Run("sub_issue_milestone_mismatch_rejected", func(t *testing.T) {
+		env := sampleEnvelope()
+		sub := env["planning"].(map[string]any)["subIssues"].([]map[string]any)[0]
+		sub["milestone"] = map[string]any{
+			"number": 99,
+			"state":  "OPEN",
+			"title":  "Wrong Milestone",
+		}
+		v, err := g.ValidateBasicWorkflow(mustJSON(t, env))
+		if err != nil {
+			t.Fatalf("ValidateBasicWorkflow sub-issue milestone mismatch error: %v", err)
+		}
+		if v.OK || len(v.Violations) == 0 {
+			t.Fatalf("expected sub-issue milestone mismatch rejected, got %+v", v)
+		}
+	})
+
+	t.Run("worker_seeded_from_main_rejected", func(t *testing.T) {
+		seed := sampleSeed("feature", "feat/unit-guard", false)
+		seed["baseRef"] = "refs/heads/main"
+		seed["treeSnapshot"].(map[string]any)["ref"] = "refs/heads/main"
+		v, err := g.AdmitWorktreeSeed(mustJSON(t, seed), nil)
+		if err != nil {
+			t.Fatalf("AdmitWorktreeSeed worker from main error: %v", err)
+		}
+		if v.Admitted || len(v.Violations) == 0 {
+			t.Fatalf("expected worker worktree seeded from main to be rejected, got %+v", v)
+		}
+	})
+
+	t.Run("worker_closing_parent_issue_rejected", func(t *testing.T) {
+		env := sampleEnvelope()
+		env["pullRequest"].(map[string]any)["closingIssueNumbers"] = []int{7, 8}
+		v, err := g.ValidateBasicWorkflow(mustJSON(t, env))
+		if err != nil {
+			t.Fatalf("ValidateBasicWorkflow worker closing parent error: %v", err)
+		}
+		if v.OK || len(v.Violations) == 0 {
+			t.Fatalf("expected worker PR closing parent issue directly to be rejected, got %+v", v)
+		}
+	})
+
+	t.Run("stage_span_redaction_leak_fails_closed", func(t *testing.T) {
+		env := sampleEnvelope()
+		stageSpans := env["stageSpans"].([]map[string]any)
+		attrs := stageSpans[0]["span"].(map[string]any)["attributes"].(map[string]any)
+		attrs["gen_ai.prompt"] = "raw prompt secret"
+		if _, err := g.ValidateBasicWorkflow(mustJSON(t, env)); err == nil {
+			t.Fatalf("expected unredacted stageSpan attribute to fail closed")
+		}
+	})
 
 	ciVerdict, err := g.EvaluateMergeReadiness(mustJSON(t, sampleEvidence()), nil)
 	if err != nil {

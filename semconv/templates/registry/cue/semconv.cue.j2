@@ -45,3 +45,25 @@ package {{ params.cue_package }}
 	}
 {% endfor %}
 }
+
+// Derived workflow stages and per-stage span contracts (`agy.workflow.stage` + `agy.workflow.*`)
+{% for attr in ctx.attributes | default([]) -%}
+{%- if attr.key == "agy.workflow.stage" -%}
+#WorkflowStage: {{ cue_type(attr.type) }}
+
+#WorkflowStageSpan: {
+{%- if attr.type is mapping and attr.type.members is defined -%}
+{%- for member in attr.type.members -%}
+{%- set expected_span = "agy.workflow." ~ member.value -%}
+{%- for span in ctx.spans | default([]) -%}
+{%- if span.type == expected_span %}
+	{{ member.value | tojson }}: #SpanSpec.{{ span.type | tojson }} & {
+		attributes: "agy.workflow.stage": {{ member.value | tojson }}
+	}
+{%- endif -%}
+{%- endfor -%}
+{%- endfor -%}
+{%- endif %}
+}
+{%- endif -%}
+{%- endfor %}

@@ -9,25 +9,25 @@ import (
 	"cuelang.org/go/cue"
 )
 
-// SeedAdmissionVerdict matches worktree.#SeedAdmissionVerdict.
+// SeedAdmissionVerdict matches basic_workflow.#SeedAdmissionVerdict.
 type SeedAdmissionVerdict struct {
 	Admitted   bool     `json:"admitted"`
 	Violations []string `json:"violations"`
 }
 
-// WorktreeHygieneVerdict matches worktree.#WorktreeHygieneVerdict.
+// WorktreeHygieneVerdict matches basic_workflow.#WorktreeHygieneVerdict.
 type WorktreeHygieneVerdict struct {
 	OK         bool     `json:"ok"`
 	Violations []string `json:"violations"`
 }
 
-// ImplementationVerdict matches implementation.#ImplementationVerdict.
-type ImplementationVerdict struct {
+// BasicWorkflowVerdict matches basic_workflow.#BasicWorkflowVerdict.
+type BasicWorkflowVerdict struct {
 	OK         bool     `json:"ok"`
 	Violations []string `json:"violations"`
 }
 
-// MergeReadinessVerdict matches ci.#MergeReadinessVerdict.
+// MergeReadinessVerdict matches basic_workflow.#MergeReadinessVerdict.
 type MergeReadinessVerdict struct {
 	Eligible                  bool     `json:"eligible"`
 	Decision                  string   `json:"decision"`
@@ -38,18 +38,21 @@ type MergeReadinessVerdict struct {
 	DuplicateRequiredContexts []string `json:"duplicateRequiredContexts"`
 }
 
-// LoadSeedFlowContracts loads the full GitHub conversation -> HEAD:main seed
-// contract stack (agy, tree, worktree, implementation, ci) from an fs.FS via
-// load.Config.FS.
-func LoadSeedFlowContracts(efs fs.FS) (*Guard, error) {
+// LoadBasicWorkflowContracts loads the unified basic workflow contract stack
+// (agy + basic_workflow, which composes all six schema-delimited fragments)
+// from an fs.FS via load.Config.FS.
+func LoadBasicWorkflowContracts(efs fs.FS) (*Guard, error) {
 	return LoadEmbeddedContracts(
 		efs,
 		"./contracts/agy",
-		"./contracts/tree",
-		"./contracts/worktree",
-		"./contracts/implementation",
-		"./contracts/ci",
+		"./contracts/basic_workflow",
 	)
+}
+
+// LoadSeedFlowContracts loads the basic workflow contract stack (agy +
+// basic_workflow) from an fs.FS via load.Config.FS.
+func LoadSeedFlowContracts(efs fs.FS) (*Guard, error) {
+	return LoadBasicWorkflowContracts(efs)
 }
 
 func (g *Guard) requirePackage(name string) (cue.Value, error) {
@@ -168,15 +171,33 @@ func (g *Guard) checkOptionalSpanRedaction(root cue.Value, path cue.Path, label 
 	return nil
 }
 
-// AdmitWorktreeSeed validates seedJSON against worktree.#SyntheticHeadSeed and
-// policyJSON (or tree.defaultAgyTreePolicy when empty) against tree.#TreePolicy,
-// then evaluates worktree.admitSeed fail-closed.
-func (g *Guard) AdmitWorktreeSeed(seedJSON, policyJSON []byte) (SeedAdmissionVerdict, error) {
-	wtPkg, err := g.requirePackage("worktree")
-	if err != nil {
-		return SeedAdmissionVerdict{}, err
+func (g *Guard) checkOptionalStageSpansRedaction(root cue.Value, path cue.Path, label string) error {
+	spansVal := root.LookupPath(path)
+	if !spansVal.Exists() {
+		return nil
 	}
-	treePkg, err := g.requirePackage("tree")
+	iter, err := spansVal.List()
+	if err != nil {
+		return fmt.Errorf("%s: %w", label, err)
+	}
+	for idx := 0; iter.Next(); idx++ {
+		item := iter.Value()
+		attrs := item.LookupPath(cue.MakePath(cue.Str("span"), cue.Str("attributes")))
+		if !attrs.Exists() {
+			continue
+		}
+		if err := g.validateSpanExportValue(attrs, true); err != nil {
+			return fmt.Errorf("%s[%d]: %w", label, idx, err)
+		}
+	}
+	return nil
+}
+
+// AdmitWorktreeSeed validates seedJSON against basic_workflow.#SyntheticHeadSeed
+// and policyJSON (or basic_workflow.defaultAgyTreePolicy when empty) against
+// basic_workflow.#TreePolicy, then evaluates basic_workflow.admitSeed fail-closed.
+func (g *Guard) AdmitWorktreeSeed(seedJSON, policyJSON []byte) (SeedAdmissionVerdict, error) {
+	bwPkg, err := g.requirePackage("basic_workflow")
 	if err != nil {
 		return SeedAdmissionVerdict{}, err
 	}
@@ -185,7 +206,7 @@ func (g *Guard) AdmitWorktreeSeed(seedJSON, policyJSON []byte) (SeedAdmissionVer
 	if err != nil {
 		return SeedAdmissionVerdict{}, err
 	}
-	seedSchema := wtPkg.LookupPath(cue.ParsePath("#SyntheticHeadSeed"))
+	seedSchema := bwPkg.LookupPath(cue.ParsePath("#SyntheticHeadSeed"))
 	if err := seedSchema.Err(); err != nil {
 		return SeedAdmissionVerdict{}, fmt.Errorf("lookup #SyntheticHeadSeed: %w", err)
 	}
@@ -195,7 +216,7 @@ func (g *Guard) AdmitWorktreeSeed(seedJSON, policyJSON []byte) (SeedAdmissionVer
 
 	var policyVal cue.Value
 	if len(bytes.TrimSpace(policyJSON)) == 0 {
-		policyVal = treePkg.LookupPath(cue.ParsePath("defaultAgyTreePolicy"))
+		policyVal = bwPkg.LookupPath(cue.ParsePath("defaultAgyTreePolicy"))
 		if err := policyVal.Err(); err != nil {
 			return SeedAdmissionVerdict{}, fmt.Errorf("lookup defaultAgyTreePolicy: %w", err)
 		}
@@ -204,7 +225,7 @@ func (g *Guard) AdmitWorktreeSeed(seedJSON, policyJSON []byte) (SeedAdmissionVer
 		if err != nil {
 			return SeedAdmissionVerdict{}, err
 		}
-		policySchema := treePkg.LookupPath(cue.ParsePath("#TreePolicy"))
+		policySchema := bwPkg.LookupPath(cue.ParsePath("#TreePolicy"))
 		if err := policySchema.Err(); err != nil {
 			return SeedAdmissionVerdict{}, fmt.Errorf("lookup #TreePolicy: %w", err)
 		}
@@ -218,7 +239,7 @@ func (g *Guard) AdmitWorktreeSeed(seedJSON, policyJSON []byte) (SeedAdmissionVer
 seed: _
 policy: _
 result: admitSeed(seed, policy)
-`, cue.Scope(wtPkg))
+`, cue.Scope(bwPkg))
 	if err := harness.Err(); err != nil {
 		return SeedAdmissionVerdict{}, fmt.Errorf("compile admitSeed harness: %w", err)
 	}
@@ -235,12 +256,12 @@ result: admitSeed(seed, policy)
 }
 
 // ValidateWorktreeTopology validates topoJSON against
-// worktree.#WorktreeTopologySnapshot and policyJSON (or
-// worktree.defaultWorktreeHygienePolicy when empty) against
-// worktree.#WorktreeHygienePolicy, then evaluates
-// worktree.validateWorktreeTopology fail-closed.
+// basic_workflow.#WorktreeTopologySnapshot and policyJSON (or
+// basic_workflow.defaultWorktreeHygienePolicy when empty) against
+// basic_workflow.#WorktreeHygienePolicy, then evaluates
+// basic_workflow.validateWorktreeTopology fail-closed.
 func (g *Guard) ValidateWorktreeTopology(topoJSON, policyJSON []byte) (WorktreeHygieneVerdict, error) {
-	wtPkg, err := g.requirePackage("worktree")
+	bwPkg, err := g.requirePackage("basic_workflow")
 	if err != nil {
 		return WorktreeHygieneVerdict{}, err
 	}
@@ -249,7 +270,7 @@ func (g *Guard) ValidateWorktreeTopology(topoJSON, policyJSON []byte) (WorktreeH
 	if err != nil {
 		return WorktreeHygieneVerdict{}, err
 	}
-	topoSchema := wtPkg.LookupPath(cue.ParsePath("#WorktreeTopologySnapshot"))
+	topoSchema := bwPkg.LookupPath(cue.ParsePath("#WorktreeTopologySnapshot"))
 	if err := topoSchema.Err(); err != nil {
 		return WorktreeHygieneVerdict{}, fmt.Errorf("lookup #WorktreeTopologySnapshot: %w", err)
 	}
@@ -259,7 +280,7 @@ func (g *Guard) ValidateWorktreeTopology(topoJSON, policyJSON []byte) (WorktreeH
 
 	var policyVal cue.Value
 	if len(bytes.TrimSpace(policyJSON)) == 0 {
-		policyVal = wtPkg.LookupPath(cue.ParsePath("defaultWorktreeHygienePolicy"))
+		policyVal = bwPkg.LookupPath(cue.ParsePath("defaultWorktreeHygienePolicy"))
 		if err := policyVal.Err(); err != nil {
 			return WorktreeHygieneVerdict{}, fmt.Errorf("lookup defaultWorktreeHygienePolicy: %w", err)
 		}
@@ -268,7 +289,7 @@ func (g *Guard) ValidateWorktreeTopology(topoJSON, policyJSON []byte) (WorktreeH
 		if err != nil {
 			return WorktreeHygieneVerdict{}, err
 		}
-		policySchema := wtPkg.LookupPath(cue.ParsePath("#WorktreeHygienePolicy"))
+		policySchema := bwPkg.LookupPath(cue.ParsePath("#WorktreeHygienePolicy"))
 		if err := policySchema.Err(); err != nil {
 			return WorktreeHygieneVerdict{}, fmt.Errorf("lookup #WorktreeHygienePolicy: %w", err)
 		}
@@ -282,7 +303,7 @@ func (g *Guard) ValidateWorktreeTopology(topoJSON, policyJSON []byte) (WorktreeH
 snap: _
 policy: _
 result: validateWorktreeTopology(snap, policy)
-`, cue.Scope(wtPkg))
+`, cue.Scope(bwPkg))
 	if err := harness.Err(); err != nil {
 		return WorktreeHygieneVerdict{}, fmt.Errorf("compile validateWorktreeTopology harness: %w", err)
 	}
@@ -298,59 +319,66 @@ result: validateWorktreeTopology(snap, policy)
 	return verdict, nil
 }
 
-// ValidateImplementation validates envJSON against implementation.#ImplementationEnvelope
+// ValidateBasicWorkflow validates envJSON against basic_workflow.#BasicWorkflowEnvelope
 // (including closedness and span redaction via agy.#ValidateSpanExport) and
-// evaluates implementation.validateImplementation fail-closed.
-func (g *Guard) ValidateImplementation(envJSON []byte) (ImplementationVerdict, error) {
-	implPkg, err := g.requirePackage("implementation")
+// evaluates basic_workflow.validateBasicWorkflow fail-closed.
+func (g *Guard) ValidateBasicWorkflow(envJSON []byte) (BasicWorkflowVerdict, error) {
+	bwPkg, err := g.requirePackage("basic_workflow")
 	if err != nil {
-		return ImplementationVerdict{}, err
+		return BasicWorkflowVerdict{}, err
 	}
 	if _, err := g.requirePackage("agy"); err != nil {
-		return ImplementationVerdict{}, err
+		return BasicWorkflowVerdict{}, err
 	}
 
-	envVal, err := g.compileStrictJSONObject(envJSON, "implementation envelope")
+	envVal, err := g.compileStrictJSONObject(envJSON, "basic workflow envelope")
 	if err != nil {
-		return ImplementationVerdict{}, err
+		return BasicWorkflowVerdict{}, err
 	}
-	schema := implPkg.LookupPath(cue.ParsePath("#ImplementationEnvelope"))
+	schema := bwPkg.LookupPath(cue.ParsePath("#BasicWorkflowEnvelope"))
 	if err := schema.Err(); err != nil {
-		return ImplementationVerdict{}, fmt.Errorf("lookup #ImplementationEnvelope: %w", err)
+		return BasicWorkflowVerdict{}, fmt.Errorf("lookup #BasicWorkflowEnvelope: %w", err)
 	}
 	unified := schema.Unify(envVal)
 	if err := unified.Validate(cue.Concrete(true)); err != nil {
-		return ImplementationVerdict{}, fmt.Errorf("implementation envelope failed contract validation: %w", err)
+		return BasicWorkflowVerdict{}, fmt.Errorf("basic workflow envelope failed contract validation: %w", err)
 	}
 
 	if err := g.checkOptionalSpanRedaction(
 		envVal,
 		cue.MakePath(cue.Str("telemetrySpan"), cue.Str("attributes")),
-		"implementation telemetrySpan",
+		"workflow telemetrySpan",
 	); err != nil {
-		return ImplementationVerdict{}, err
+		return BasicWorkflowVerdict{}, err
+	}
+	if err := g.checkOptionalStageSpansRedaction(
+		envVal,
+		cue.MakePath(cue.Str("stageSpans")),
+		"workflow stageSpans",
+	); err != nil {
+		return BasicWorkflowVerdict{}, err
 	}
 
 	harness := g.ctx.CompileString(`@experiment(functions)
 env: _
-result: validateImplementation(env)
-`, cue.Scope(implPkg))
+result: validateBasicWorkflow(env)
+`, cue.Scope(bwPkg))
 	if err := harness.Err(); err != nil {
-		return ImplementationVerdict{}, fmt.Errorf("compile validateImplementation harness: %w", err)
+		return BasicWorkflowVerdict{}, fmt.Errorf("compile validateBasicWorkflow harness: %w", err)
 	}
 	res := harness.
 		FillPath(cue.ParsePath("env"), envVal).
 		LookupPath(cue.ParsePath("result"))
 
-	var verdict ImplementationVerdict
-	if err := decodeStrictVerdict(res, &verdict, "validateImplementation"); err != nil {
-		return ImplementationVerdict{}, err
+	var verdict BasicWorkflowVerdict
+	if err := decodeStrictVerdict(res, &verdict, "validateBasicWorkflow"); err != nil {
+		return BasicWorkflowVerdict{}, err
 	}
 	return verdict, nil
 }
 
-func (g *Guard) prepareCIEvidenceAndPolicy(evJSON, policyJSON []byte) (cue.Value, cue.Value, cue.Value, error) {
-	ciPkg, err := g.requirePackage("ci")
+func (g *Guard) prepareMergeEvidenceAndPolicy(evJSON, policyJSON []byte) (cue.Value, cue.Value, cue.Value, error) {
+	bwPkg, err := g.requirePackage("basic_workflow")
 	if err != nil {
 		return cue.Value{}, cue.Value{}, cue.Value{}, err
 	}
@@ -358,36 +386,50 @@ func (g *Guard) prepareCIEvidenceAndPolicy(evJSON, policyJSON []byte) (cue.Value
 		return cue.Value{}, cue.Value{}, cue.Value{}, err
 	}
 
-	evVal, err := g.compileStrictJSONObject(evJSON, "CI evidence")
+	evVal, err := g.compileStrictJSONObject(evJSON, "merge evidence")
 	if err != nil {
 		return cue.Value{}, cue.Value{}, cue.Value{}, err
 	}
-	evSchema := ciPkg.LookupPath(cue.ParsePath("#CIEvidence"))
+	evSchema := bwPkg.LookupPath(cue.ParsePath("#MergeEvidence"))
 	if err := evSchema.Err(); err != nil {
-		return cue.Value{}, cue.Value{}, cue.Value{}, fmt.Errorf("lookup #CIEvidence: %w", err)
+		return cue.Value{}, cue.Value{}, cue.Value{}, fmt.Errorf("lookup #MergeEvidence: %w", err)
 	}
 	if err := evSchema.Unify(evVal).Validate(cue.Concrete(true)); err != nil {
-		return cue.Value{}, cue.Value{}, cue.Value{}, fmt.Errorf("CI evidence failed contract validation: %w", err)
+		return cue.Value{}, cue.Value{}, cue.Value{}, fmt.Errorf("merge evidence failed contract validation: %w", err)
 	}
 
 	if err := g.checkOptionalSpanRedaction(
 		evVal,
-		cue.MakePath(cue.Str("impl"), cue.Str("telemetrySpan"), cue.Str("attributes")),
-		"CI impl.telemetrySpan",
+		cue.MakePath(cue.Str("workflow"), cue.Str("telemetrySpan"), cue.Str("attributes")),
+		"merge workflow.telemetrySpan",
+	); err != nil {
+		return cue.Value{}, cue.Value{}, cue.Value{}, err
+	}
+	if err := g.checkOptionalStageSpansRedaction(
+		evVal,
+		cue.MakePath(cue.Str("workflow"), cue.Str("stageSpans")),
+		"merge workflow.stageSpans",
 	); err != nil {
 		return cue.Value{}, cue.Value{}, cue.Value{}, err
 	}
 	if err := g.checkOptionalSpanRedaction(
 		evVal,
 		cue.MakePath(cue.Str("telemetry"), cue.Str("contractSpan"), cue.Str("attributes")),
-		"CI telemetry.contractSpan",
+		"merge telemetry.contractSpan",
+	); err != nil {
+		return cue.Value{}, cue.Value{}, cue.Value{}, err
+	}
+	if err := g.checkOptionalStageSpansRedaction(
+		evVal,
+		cue.MakePath(cue.Str("telemetry"), cue.Str("stageSpans")),
+		"merge telemetry.stageSpans",
 	); err != nil {
 		return cue.Value{}, cue.Value{}, cue.Value{}, err
 	}
 
 	var policyVal cue.Value
 	if len(bytes.TrimSpace(policyJSON)) == 0 {
-		policyVal = ciPkg.LookupPath(cue.ParsePath("defaultCheckGatePolicy"))
+		policyVal = bwPkg.LookupPath(cue.ParsePath("defaultCheckGatePolicy"))
 		if err := policyVal.Err(); err != nil {
 			return cue.Value{}, cue.Value{}, cue.Value{}, fmt.Errorf("lookup defaultCheckGatePolicy: %w", err)
 		}
@@ -396,7 +438,7 @@ func (g *Guard) prepareCIEvidenceAndPolicy(evJSON, policyJSON []byte) (cue.Value
 		if err != nil {
 			return cue.Value{}, cue.Value{}, cue.Value{}, err
 		}
-		policySchema := ciPkg.LookupPath(cue.ParsePath("#CheckGatePolicy"))
+		policySchema := bwPkg.LookupPath(cue.ParsePath("#CheckGatePolicy"))
 		if err := policySchema.Err(); err != nil {
 			return cue.Value{}, cue.Value{}, cue.Value{}, fmt.Errorf("lookup #CheckGatePolicy: %w", err)
 		}
@@ -406,15 +448,16 @@ func (g *Guard) prepareCIEvidenceAndPolicy(evJSON, policyJSON []byte) (cue.Value
 		policyVal = rawPolicy
 	}
 
-	return ciPkg, evVal, policyVal, nil
+	return bwPkg, evVal, policyVal, nil
 }
 
-// EvaluateMergeReadiness validates evJSON against ci.#CIEvidence and
-// policyJSON (or ci.defaultCheckGatePolicy when empty) against
-// ci.#CheckGatePolicy, enforces span redaction via agy.#ValidateSpanExport,
-// and evaluates ci.evaluateMergeReadiness fail-closed.
+// EvaluateMergeReadiness validates evJSON against basic_workflow.#MergeEvidence
+// and policyJSON (or basic_workflow.defaultCheckGatePolicy when empty) against
+// basic_workflow.#CheckGatePolicy, enforces span redaction via
+// agy.#ValidateSpanExport, and evaluates basic_workflow.evaluateMergeReadiness
+// fail-closed.
 func (g *Guard) EvaluateMergeReadiness(evJSON, policyJSON []byte) (MergeReadinessVerdict, error) {
-	ciPkg, evVal, policyVal, err := g.prepareCIEvidenceAndPolicy(evJSON, policyJSON)
+	bwPkg, evVal, policyVal, err := g.prepareMergeEvidenceAndPolicy(evJSON, policyJSON)
 	if err != nil {
 		return MergeReadinessVerdict{}, err
 	}
@@ -423,7 +466,7 @@ func (g *Guard) EvaluateMergeReadiness(evJSON, policyJSON []byte) (MergeReadines
 ev: _
 policy: _
 result: evaluateMergeReadiness(ev, policy)
-`, cue.Scope(ciPkg))
+`, cue.Scope(bwPkg))
 	if err := harness.Err(); err != nil {
 		return MergeReadinessVerdict{}, fmt.Errorf("compile evaluateMergeReadiness harness: %w", err)
 	}
@@ -452,14 +495,15 @@ result: evaluateMergeReadiness(ev, policy)
 }
 
 // CheckMergeEligibleGate validates evJSON and policyJSON (or
-// ci.defaultCheckGatePolicy when empty) directly against ci.#MergeEligibleGate,
-// returning a non-nil error unless decision is ALLOW_MERGE and eligible is true.
+// basic_workflow.defaultCheckGatePolicy when empty) directly against
+// basic_workflow.#MergeEligibleGate, returning a non-nil error unless decision
+// is ALLOW_MERGE and eligible is true.
 func (g *Guard) CheckMergeEligibleGate(evJSON, policyJSON []byte) error {
-	ciPkg, evVal, policyVal, err := g.prepareCIEvidenceAndPolicy(evJSON, policyJSON)
+	bwPkg, evVal, policyVal, err := g.prepareMergeEvidenceAndPolicy(evJSON, policyJSON)
 	if err != nil {
 		return err
 	}
-	gateDef := ciPkg.LookupPath(cue.ParsePath("#MergeEligibleGate"))
+	gateDef := bwPkg.LookupPath(cue.ParsePath("#MergeEligibleGate"))
 	if err := gateDef.Err(); err != nil {
 		return fmt.Errorf("lookup #MergeEligibleGate: %w", err)
 	}

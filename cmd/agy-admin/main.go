@@ -55,8 +55,8 @@ Usage:
   agy-admin policy check [--workspace <dir>]
       Strictly validate a target workspace's policy overlay against embedded CUE v0.18.1 contracts.
 
-  agy-admin guard <seed|implementation|merge|span> [--input <file>] [--policy <file>] [--redaction=true|false]
-      Evaluate embedded CUE worktree/implementation/CI/telemetry contract gates fail-closed.
+  agy-admin guard <seed|topology|workflow|merge|span> [--input <file>] [--policy <file>] [--redaction=true|false]
+      Evaluate embedded CUE basic_workflow/telemetry contract gates fail-closed.
 
   agy-admin version
       Print plugin and embedded CUE contract metadata.
@@ -143,7 +143,7 @@ func runPolicy(args []string) int {
 
 func runGuard(args []string) int {
 	if len(args) == 0 {
-		fmt.Fprintln(os.Stderr, "usage: agy-admin guard <seed|implementation|merge|span> [--input <file>] [--policy <file>]")
+		fmt.Fprintln(os.Stderr, "usage: agy-admin guard <seed|topology|workflow|merge|span> [--input <file>] [--policy <file>]")
 		return 2
 	}
 	sub := args[0]
@@ -171,7 +171,7 @@ func runGuard(args []string) int {
 		}
 	}
 
-	g, err := guard.LoadSeedFlowContracts(agyadmin.ContractFS)
+	g, err := guard.LoadBasicWorkflowContracts(agyadmin.ContractFS)
 	if err != nil {
 		fmt.Fprintf(os.Stderr, "load embedded contracts: %v\n", err)
 		return 1
@@ -192,10 +192,24 @@ func runGuard(args []string) int {
 		}
 		return 0
 
-	case "implementation":
-		verdict, err := g.ValidateImplementation(inputBytes)
+	case "topology":
+		verdict, err := g.ValidateWorktreeTopology(inputBytes, policyBytes)
 		if err != nil {
-			fmt.Fprintf(os.Stderr, "implementation gate error: %v\n", err)
+			fmt.Fprintf(os.Stderr, "topology gate error: %v\n", err)
+			return 1
+		}
+		if code := writeJSON(os.Stdout, verdict); code != 0 {
+			return code
+		}
+		if !verdict.OK {
+			return 1
+		}
+		return 0
+
+	case "workflow":
+		verdict, err := g.ValidateBasicWorkflow(inputBytes)
+		if err != nil {
+			fmt.Fprintf(os.Stderr, "workflow gate error: %v\n", err)
 			return 1
 		}
 		if code := writeJSON(os.Stdout, verdict); code != 0 {
@@ -233,7 +247,7 @@ func runGuard(args []string) int {
 		return writeJSON(os.Stdout, map[string]any{"ok": true})
 
 	default:
-		fmt.Fprintf(os.Stderr, "unknown guard subcommand %q (expected seed, implementation, merge, or span)\n", sub)
+		fmt.Fprintf(os.Stderr, "unknown guard subcommand %q (expected seed, topology, workflow, merge, or span)\n", sub)
 		return 2
 	}
 }
