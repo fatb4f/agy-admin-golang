@@ -31,6 +31,7 @@ import "list"
 	largeFileBytes:     int & >=4096 & <=1048576
 	timeout:            int & >=3 & <=60
 	disableSubagentMcp: *true | bool
+	dotfilesGuard:      *true | bool
 	gdriveMode:         #GdriveMode | *"unrestricted"
 	blockedCommands:    *[] | [...#CommandRule]
 }
@@ -48,6 +49,7 @@ import "list"
 	largeFileBytes?:     int & >=4096 & <=1048576
 	timeout?:            int & >=3 & <=60
 	disableSubagentMcp?: bool
+	dotfilesGuard?:      bool
 	gdriveMode?:         #GdriveMode
 	blockedCommands?:    [...#CommandRule]
 	enableWorkflowGate?: bool
@@ -63,6 +65,7 @@ defaultSwarmGuardPolicy: #SwarmGuardPolicy & {
 	largeFileBytes:     32768
 	timeout:            5
 	disableSubagentMcp: true
+	dotfilesGuard:      true
 	gdriveMode:         "unrestricted"
 	blockedCommands:    []
 }
@@ -123,6 +126,12 @@ mergeGuardPolicy: #MergeGuardPolicyFn & (func(base: #SwarmGuardPolicy, overlay: 
 			v: overlay.disableSubagentMcp?
 		}
 		v: *base.disableSubagentMcp | bool
+	}.v
+	dotfilesGuard: {
+		try {
+			v: overlay.dotfilesGuard?
+		}
+		v: *base.dotfilesGuard | bool
 	}.v
 	gdriveMode: {
 		try {

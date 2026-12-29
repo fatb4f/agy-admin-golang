@@ -46,7 +46,7 @@ func printUsage(w io.Writer) {
 	fmt.Fprint(w, `agy-admin — Contract-first Antigravity governance plugin CLI (CUE v0.18.1)
 
 Usage:
-  agy-admin hook <pre-invocation|pre-subagent|pre-read|pre-command|stop>
+  agy-admin hook <pre-invocation|pre-subagent|pre-read|pre-write|pre-command|stop>
       Execute an Antigravity lifecycle hook fail-closed (reads stdin JSON, writes stdout JSON, exits 0).
 
   agy-admin policy show [--workspace <dir>] [--no-cache] [--no-env]

@@ -369,13 +369,38 @@ func HandlePreRead(input HookInput, resolved ResolvedPolicy) PreToolUseOutput {
 	}
 }
 
-// HandlePreCommand enforces gdriveMode and workspace blockedCommands rules on run_command.
+// HandlePreWrite blocks direct write_file/edit_file mutations to live $HOME
+// paths managed by dotfiles, directing the agent to the owning CUE contract.
+func HandlePreWrite(input HookInput, resolved ResolvedPolicy) PreToolUseOutput {
+	if input.ToolCall == nil || input.ToolCall.Args == nil {
+		return PreToolUseOutput{Decision: "allow"}
+	}
+	rawPath := firstString(input.ToolCall.Args, "Path", "path", "TargetFile", "targetFile")
+	decision, reason, matched := CheckDotfilesWrite(rawPath, input.Cwd, resolved.Policy)
+	if !matched {
+		return PreToolUseOutput{Decision: "allow"}
+	}
+	if decision == "deny" {
+		_, _ = UpdateLedger(input.ArtifactDirectoryPath, input.RootConversationID, input.ConversationID, func(state *LedgerState) {
+			state.CommandBlocks++
+		})
+	}
+	return PreToolUseOutput{
+		Decision: decision,
+		Reason:   reason,
+	}
+}
+
+// HandlePreCommand enforces gdriveMode, dotfilesGuard, and workspace blockedCommands rules on run_command.
 func HandlePreCommand(input HookInput, resolved ResolvedPolicy) PreToolUseOutput {
 	if input.ToolCall == nil || input.ToolCall.Args == nil {
 		return PreToolUseOutput{Decision: "allow"}
 	}
 	cmdLine := firstString(input.ToolCall.Args, "CommandLine", "commandLine", "command_line", "command")
 	decision, reason, matched := CheckCommand(cmdLine, resolved.Policy)
+	if !matched {
+		decision, reason, matched = CheckDotfilesCommand(cmdLine, input.Cwd, resolved.Policy)
+	}
 	if !matched {
 		return PreToolUseOutput{Decision: "allow"}
 	}
@@ -447,6 +472,8 @@ func Dispatch(efs fs.FS, mode string, stdin []byte) []byte {
 		return mustJSONBytes(out)
 	case "pre-read":
 		return mustJSONBytes(HandlePreRead(input, resolved))
+	case "pre-write":
+		return mustJSONBytes(HandlePreWrite(input, resolved))
 	case "pre-command":
 		return mustJSONBytes(HandlePreCommand(input, resolved))
 	default:
@@ -471,7 +498,7 @@ func parseHookInput(raw []byte) (HookInput, error) {
 
 func failClosedJSON(mode, message string) []byte {
 	switch mode {
-	case "pre-subagent", "pre-read", "pre-command":
+	case "pre-subagent", "pre-read", "pre-write", "pre-command":
 		return mustJSONBytes(PreToolUseOutput{
 			Decision: "deny",
 			Reason:   message,

@@ -78,6 +78,16 @@ pluginHooks: #AgyHooksConfig & {
 				]
 			},
 			{
+				matcher: "write_file|edit_file"
+				hooks: [
+					{
+						type:    "command"
+						command: "./scripts/agy-admin-hook.sh pre-write"
+						timeout: 15
+					},
+				]
+			},
+			{
 				matcher: "run_command"
 				hooks: [
 					{

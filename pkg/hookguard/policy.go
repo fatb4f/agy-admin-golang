@@ -37,6 +37,7 @@ type Policy struct {
 	LargeFileBytes     int           `json:"largeFileBytes"`
 	Timeout            int           `json:"timeout"`
 	DisableSubagentMcp bool          `json:"disableSubagentMcp"`
+	DotfilesGuard      bool          `json:"dotfilesGuard"`
 	GdriveMode         string        `json:"gdriveMode"`
 	BlockedCommands    []CommandRule `json:"blockedCommands"`
 }
@@ -496,6 +497,14 @@ func applyEnvOverrides(p *Policy) {
 	}
 	if raw := strings.TrimSpace(strings.ToLower(os.Getenv("AGY_GDRIVE_MODE"))); raw == "readonly-only" || raw == "unrestricted" {
 		p.GdriveMode = raw
+	}
+	if raw, ok := os.LookupEnv("AGY_DOTFILES_GUARD"); ok {
+		switch strings.TrimSpace(strings.ToLower(raw)) {
+		case "0", "false", "no", "off":
+			p.DotfilesGuard = false
+		case "1", "true", "yes", "on":
+			p.DotfilesGuard = true
+		}
 	}
 }
 
