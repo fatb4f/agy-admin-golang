@@ -15,6 +15,8 @@ All overlay files are strictly closed against `contracts/agy/swarm_guard.cue` (`
 | `largeFileBytes` | `int & >=4096 & <=1048576` | `32768` | Byte size threshold triggering `read_file` line capping on non-binary files. |
 | `timeout` | `int & >=3 & <=60` | `5` | Policy timeout budget metadata in seconds. |
 | `disableSubagentMcp` | `bool` | `true` | Rewrites `EnableMCPTools: true` to `false` on `define_subagent` calls. |
+| `dotfilesGuard` | `bool` | `true` | Blocks direct `write_file`/`edit_file`/`run_command` mutations to live `$HOME` paths managed by `dotfiles/dist/manifest.json` (or managed drop-ins). |
+| `enableWorkflowGate` | `bool` | `true` | Enforces `basic_workflow` runtime invariants in `pre-write` and `pre-command` (blocks direct edits/commits on `main`/`integration/*`, direct `git push` to `main`, force pushes to `main`/`integration/*`, and `git worktree add` outside `~/src/worktrees/*`; override with `AGY_WORKFLOW_GATE=0` or workspace overlay). |
 | `gdriveMode` | `"unrestricted" \| "readonly-only"` | `"unrestricted"` | When `"readonly-only"`, `pre-command` denies any `run_command` invoking `gdrive mutate` (including env prefixes, paths, chains, and subshells) without false positives on `gdrive readonly` or text mentions inside other commands. |
 | `blockedCommands` | `[...#CommandRule]` | `[]` | Custom Go RE2 regex rules evaluated against `run_command` `CommandLine`. |
 

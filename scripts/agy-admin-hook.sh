@@ -22,7 +22,7 @@ fail_closed() {
   local msg
   msg="$(json_escape "$1")"
   case "$MODE" in
-    pre-subagent|pre-read|pre-command)
+    pre-subagent|pre-read|pre-write|pre-command)
       printf '{"decision":"deny","reason":"%s"}\n' "$msg"
       ;;
     pre-invocation)
@@ -54,7 +54,9 @@ compute_stamp() {
     "$PLUGIN_DIR/embed.go" \
     "$PLUGIN_DIR/contracts/agy/swarm_guard.cue" \
     "$PLUGIN_DIR/contracts/agy/manual_schemas.cue" \
+    "$PLUGIN_DIR/contracts/basic_workflow/main.cue" \
     "$PLUGIN_DIR/cmd/agy-admin/main.go" \
+    "$PLUGIN_DIR"/pkg/guard/*.go \
     "$PLUGIN_DIR"/pkg/hookguard/*.go; do
     [[ -f "$candidate" ]] && files+=("$candidate")
   done

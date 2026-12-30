@@ -370,13 +370,17 @@ func HandlePreRead(input HookInput, resolved ResolvedPolicy) PreToolUseOutput {
 }
 
 // HandlePreWrite blocks direct write_file/edit_file mutations to live $HOME
-// paths managed by dotfiles, directing the agent to the owning CUE contract.
+// paths managed by dotfiles, and (when enableWorkflowGate is true) enforces
+// basic_workflow worker worktree/branch invariants on git repository writes.
 func HandlePreWrite(input HookInput, resolved ResolvedPolicy) PreToolUseOutput {
 	if input.ToolCall == nil || input.ToolCall.Args == nil {
 		return PreToolUseOutput{Decision: "allow"}
 	}
 	rawPath := firstString(input.ToolCall.Args, "Path", "path", "TargetFile", "targetFile")
 	decision, reason, matched := CheckDotfilesWrite(rawPath, input.Cwd, resolved.Policy)
+	if !matched {
+		decision, reason, matched = CheckWorkflowWrite(rawPath, input.Cwd, resolved.Policy)
+	}
 	if !matched {
 		return PreToolUseOutput{Decision: "allow"}
 	}
@@ -391,7 +395,7 @@ func HandlePreWrite(input HookInput, resolved ResolvedPolicy) PreToolUseOutput {
 	}
 }
 
-// HandlePreCommand enforces gdriveMode, dotfilesGuard, and workspace blockedCommands rules on run_command.
+// HandlePreCommand enforces gdriveMode, dotfilesGuard, enableWorkflowGate, and workspace blockedCommands rules on run_command.
 func HandlePreCommand(input HookInput, resolved ResolvedPolicy) PreToolUseOutput {
 	if input.ToolCall == nil || input.ToolCall.Args == nil {
 		return PreToolUseOutput{Decision: "allow"}
@@ -400,6 +404,9 @@ func HandlePreCommand(input HookInput, resolved ResolvedPolicy) PreToolUseOutput
 	decision, reason, matched := CheckCommand(cmdLine, resolved.Policy)
 	if !matched {
 		decision, reason, matched = CheckDotfilesCommand(cmdLine, input.Cwd, resolved.Policy)
+	}
+	if !matched {
+		decision, reason, matched = CheckWorkflowCommand(cmdLine, input.Cwd, resolved.Policy)
 	}
 	if !matched {
 		return PreToolUseOutput{Decision: "allow"}
