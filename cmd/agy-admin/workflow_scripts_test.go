@@ -836,5 +836,54 @@ exit 1
 			t.Fatalf("expected integration PR from unlocked integration/main worktree to fail closed")
 		}
 		runGit(t, primaryDir, "worktree", "lock", "--reason", "re-lock after test", intWTPath)
+
+		// Regression test: detached-HEAD worktrees must emit valid JSON in snapshot-topology
+		// (without collapsing empty TSV branch fields) and gitignored build artifacts in primary
+		// checkout must not falsely mark the primary checkout dirty in topology snapshots.
+		if err := os.WriteFile(filepath.Join(primaryDir, ".gitignore"), []byte("bin/\n"), 0o644); err != nil {
+			t.Fatalf("write .gitignore: %v", err)
+		}
+		runGit(t, primaryDir, "add", ".gitignore")
+		runGit(t, primaryDir, "commit", "-m", "chore: add gitignore for bin/")
+		if err := os.MkdirAll(filepath.Join(primaryDir, "bin"), 0o755); err != nil {
+			t.Fatalf("mkdir bin: %v", err)
+		}
+		if err := os.WriteFile(filepath.Join(primaryDir, "bin", "ignored-artifact"), []byte("x\n"), 0o644); err != nil {
+			t.Fatalf("write bin/ignored-artifact: %v", err)
+		}
+
+		detachedPath := filepath.Join(wtRoot, "example-repo", "detached-check")
+		runGit(t, primaryDir, "worktree", "add", "--detach", detachedPath, mainHead)
+		snapOut, snapErr, err := runScript(t, primaryDir, baseEnv, verifyScript, "snapshot-topology", "--repo-dir", primaryDir)
+		if err != nil {
+			t.Fatalf("snapshot-topology failed with detached worktree: %v\nstderr=%s\nstdout=%s", err, snapErr, snapOut)
+		}
+		var snap struct {
+			Worktrees []struct {
+				Path   string `json:"path"`
+				Branch string `json:"branch"`
+				Clean  bool   `json:"clean"`
+			} `json:"worktrees"`
+		}
+		if err := json.Unmarshal([]byte(snapOut), &snap); err != nil {
+			t.Fatalf("unmarshal snapshot-topology with detached worktree: %v\n%s", err, snapOut)
+		}
+		foundDetached := false
+		foundCleanPrimary := false
+		for _, w := range snap.Worktrees {
+			if w.Path == detachedPath && w.Branch == "HEAD" {
+				foundDetached = true
+			}
+			if w.Path == primaryDir && w.Clean {
+				foundCleanPrimary = true
+			}
+		}
+		if !foundDetached {
+			t.Fatalf("expected detached worktree with branch HEAD in snapshot, got: %s", snapOut)
+		}
+		if !foundCleanPrimary {
+			t.Fatalf("expected primary checkout with only ignored bin/ to report clean=true, got: %s", snapOut)
+		}
+		runGit(t, primaryDir, "worktree", "remove", detachedPath)
 	})
 }

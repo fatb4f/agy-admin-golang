@@ -38,6 +38,7 @@ type Policy struct {
 	Timeout            int           `json:"timeout"`
 	DisableSubagentMcp bool          `json:"disableSubagentMcp"`
 	DotfilesGuard      bool          `json:"dotfilesGuard"`
+	EnableWorkflowGate bool          `json:"enableWorkflowGate"`
 	GdriveMode         string        `json:"gdriveMode"`
 	BlockedCommands    []CommandRule `json:"blockedCommands"`
 }
@@ -504,6 +505,14 @@ func applyEnvOverrides(p *Policy) {
 			p.DotfilesGuard = false
 		case "1", "true", "yes", "on":
 			p.DotfilesGuard = true
+		}
+	}
+	if raw, ok := os.LookupEnv("AGY_WORKFLOW_GATE"); ok {
+		switch strings.TrimSpace(strings.ToLower(raw)) {
+		case "0", "false", "no", "off":
+			p.EnableWorkflowGate = false
+		case "1", "true", "yes", "on":
+			p.EnableWorkflowGate = true
 		}
 	}
 }

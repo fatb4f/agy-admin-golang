@@ -1687,9 +1687,9 @@ func TestLiveRepoWorktreeTopologyParity(t *testing.T) {
 			_, statErr := os.Stat(filepath.Join(wt.path, "semconv", "dist"))
 			clean = os.IsNotExist(statErr)
 		} else {
-			stOut, err := exec.Command("git", "-C", wt.path, "status", "--porcelain", "--ignored=matching").Output()
+			stOut, err := exec.Command("git", "-C", wt.path, "status", "--porcelain=v1").Output()
 			if err != nil {
-				t.Fatalf("git -C %s status --porcelain --ignored=matching: %v", wt.path, err)
+				t.Fatalf("git -C %s status --porcelain=v1: %v", wt.path, err)
 			}
 			clean = len(bytes.TrimSpace(stOut)) == 0
 		}

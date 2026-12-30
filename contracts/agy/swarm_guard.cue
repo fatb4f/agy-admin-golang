@@ -32,6 +32,7 @@ import "list"
 	timeout:            int & >=3 & <=60
 	disableSubagentMcp: *true | bool
 	dotfilesGuard:      *true | bool
+	enableWorkflowGate: *true | bool
 	gdriveMode:         #GdriveMode | *"unrestricted"
 	blockedCommands:    *[] | [...#CommandRule]
 }
@@ -66,6 +67,7 @@ defaultSwarmGuardPolicy: #SwarmGuardPolicy & {
 	timeout:            5
 	disableSubagentMcp: true
 	dotfilesGuard:      true
+	enableWorkflowGate: true
 	gdriveMode:         "unrestricted"
 	blockedCommands:    []
 }
@@ -133,6 +135,12 @@ mergeGuardPolicy: #MergeGuardPolicyFn & (func(base: #SwarmGuardPolicy, overlay: 
 		}
 		v: *base.dotfilesGuard | bool
 	}.v
+	enableWorkflowGate: {
+		try {
+			v: overlay.enableWorkflowGate?
+		}
+		v: *base.enableWorkflowGate | bool
+	}.v
 	gdriveMode: {
 		try {
 			v: overlay.gdriveMode?
@@ -182,3 +190,4 @@ _mergeIvacOverlay: mergeGuardPolicy(defaultSwarmGuardPolicy, {
 _admitGeminiImplementer: admitGuardWorker({role: "implementer", model: "gemini-4-neon-medium"}, defaultSwarmGuardPolicy) & true
 _blockMonitorRole:       admitGuardWorker({role: "monitor", model: "gemini-4-neon-medium"}, defaultSwarmGuardPolicy) & false
 _blockOpusModel:         admitGuardWorker({role: "reviewer", model: "claude-opus"}, defaultSwarmGuardPolicy) & false
+_disableWorkflowGate:    mergeGuardPolicy(defaultSwarmGuardPolicy, {enableWorkflowGate: false}) & {enableWorkflowGate: false, dotfilesGuard: true, ...}

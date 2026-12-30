@@ -368,7 +368,9 @@ agy_wf_list_worktrees_tsv() {
   git -C "$repo_dir" worktree list --porcelain | awk '
     function flush() {
       if (path != "" && bare == 0) {
-        printf "%s\t%s\t%s\t%s\t%s\n", path, head, branch, (locked ? "true" : "false"), (prunable ? "true" : "false")
+        h_out = (head != "" ? head : "0000000000000000000000000000000000000000")
+        b_out = (branch != "" ? branch : "HEAD")
+        printf "%s\t%s\t%s\t%s\t%s\n", path, h_out, b_out, (locked ? "true" : "false"), (prunable ? "true" : "false")
       }
       path = ""; head = ""; branch = ""; locked = 0; prunable = 0; bare = 0
     }
@@ -444,7 +446,7 @@ agy_wf_build_topology_snapshot() {
     local clean="false"
     if [[ "$wt_prunable" == "false" && -d "$wt_path" ]]; then
       local st_out
-      st_out="$(git -C "$wt_path" status --porcelain --ignored=matching 2>/dev/null || printf 'ERR')"
+      st_out="$(git -C "$wt_path" status --porcelain=v1 2>/dev/null || printf 'ERR')"
       if [[ -z "$st_out" ]]; then
         clean="true"
       fi
