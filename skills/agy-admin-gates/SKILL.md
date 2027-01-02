@@ -1,7 +1,7 @@
 ---
 name: agy-admin-gates
 description: >-
-  Run fail-closed embedded CUE v0.18.1 contract gates for Git worktree seeds
+  Run fail-closed embedded CUE v0.19.0 contract gates for Git worktree seeds
   and topology hygiene, basic workflow envelopes, CI merge readiness, and
   OpenTelemetry GenAI span redaction. Use when auditing worktree admission,
   worktree cleanup/pruning, end-to-end workflow compliance, PR/check merge
@@ -10,7 +10,7 @@ description: >-
 
 # AGY Admin Contract Gates
 
-Use this skill to evaluate payloads against `agy-admin`'s embedded CUE `v0.18.1` contract packages (`contracts/agy` and `contracts/basic_workflow`, composing its 6 schema-delimited fragments: `conversation`, `planning`, `git_worktree`, `pull_request`, `ci_checks`, and `telemetry`) via `cuelang.org/go v0.18.1`.
+Use this skill to evaluate payloads against `agy-admin`'s embedded CUE `v0.19.0` contract packages (`contracts/agy` and `contracts/basic_workflow`, composing its 6 schema-delimited fragments: `conversation`, `planning`, `git_worktree`, `pull_request`, `ci_checks`, and `telemetry`) via `cuelang.org/go v0.19.0`.
 
 ## Available Gates
 

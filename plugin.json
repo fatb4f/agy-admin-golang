@@ -2,7 +2,7 @@
     "$schema": "https://antigravity.google/schemas/v1/plugin.json",
     "name": "agy-admin",
     "displayName": "AGY Admin",
-    "description": "Contract-first CUE v0.18.1 governance, swarm and command guardrails, worktree/CI gates, and per-workspace policy overlays.",
+    "description": "Contract-first CUE v0.19.0-edge governance, swarm and command guardrails, worktree/CI gates, and per-workspace policy overlays.",
     "version": "0.1.0",
     "logo": "assets/logo.svg",
     "suggestedPrompts": [

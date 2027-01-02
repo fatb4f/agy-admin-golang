@@ -856,7 +856,7 @@ case "$ONLY" in
 esac
 
 cue fmt --check ./cue.mod/gen/github_api/*/*.cue
-# CUE v0.18.1 disallows `...` wildcards and `./cue.mod/gen/...` local paths;
+# CUE v0.19.0 disallows `...` wildcards and `./cue.mod/gen/...` local paths;
 # validate each generated file and its module-qualified import path directly.
 for spec in \
   "./cue.mod/gen/github_api/rest/openapi_gen.cue:github.com/agy-admin/agy-admin-go/cue.mod/gen/github_api/rest" \

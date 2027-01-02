@@ -6,13 +6,14 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"strings"
 	"testing"
 )
 
 func buildTestBinary(t *testing.T) string {
 	t.Helper()
 	bin := filepath.Join(t.TempDir(), "agy-admin")
-	cmd := exec.Command("go", "build", "-o", bin, ".")
+	cmd := exec.Command("go", "build", "-tags=cuenotemplate", "-o", bin, ".")
 	if out, err := cmd.CombinedOutput(); err != nil {
 		t.Fatalf("go build cmd/agy-admin: %v\n%s", err, string(out))
 	}
@@ -35,8 +36,11 @@ func TestCLIVersionPolicyGuardAndHookScript(t *testing.T) {
 		if err := json.Unmarshal(out, &v); err != nil {
 			t.Fatalf("unmarshal version: %v", err)
 		}
-		if v["plugin"] != "agy-admin" || v["cueLanguage"] != "v0.18.1" {
+		if v["plugin"] != "agy-admin" || v["cueLanguage"] != "v0.19.0" {
 			t.Fatalf("unexpected version output: %+v", v)
+		}
+		if modVer, _ := v["cueModuleVersion"].(string); !strings.HasPrefix(modVer, "v0.19.0") {
+			t.Fatalf("unexpected cueModuleVersion: %+v", v)
 		}
 	})
 

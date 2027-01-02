@@ -3,7 +3,7 @@
 
 package agy
 
-// Closed CUE v0.18.1 definitions for Antigravity config and CLI JSON payloads
+// Closed CUE v0.19.0 definitions for Antigravity config and CLI JSON payloads
 // without official https://antigravity.google/schemas/v1/*.json endpoints.
 
 #Surface: "cli" | "desktop"
