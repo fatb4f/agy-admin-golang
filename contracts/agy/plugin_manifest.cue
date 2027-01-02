@@ -21,7 +21,7 @@ pluginManifest: #StrictAgyPluginManifest & {
 	name:        "agy-admin"
 	displayName: "AGY Admin"
 	version:     "0.1.0"
-	description: "Contract-first CUE v0.18.1 governance, swarm and command guardrails, worktree/CI gates, and per-workspace policy overlays."
+	description: "Contract-first CUE v0.19.0-edge governance, swarm and command guardrails, worktree/CI gates, and per-workspace policy overlays."
 	logo:        "assets/logo.svg"
 	suggestedPrompts: [
 		"Inspect the active agy-admin guard policy for this workspace",

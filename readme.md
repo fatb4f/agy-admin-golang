@@ -1,4 +1,4 @@
-# agy-admin — Antigravity Agent Plugin & Weaver → CUE (v0.18.1) Stack Registry
+# agy-admin — Antigravity Agent Plugin & Weaver → CUE (v0.19.0) Stack Registry
 
 This repository ships **`agy-admin`**, a native **Antigravity Agent Plugin** (`plugin.json`, `hooks.json`, `agents/agy-admin.md`, `rules/AGENTS.md`, `skills/`, and the Go CLI/hook binary `cmd/agy-admin`) backed by the **Weaver-first → CUE unification** contract pipeline for `github.com/agy-admin/agy-admin-go@v0` (`contracts/registry.cue` **v0.0.5**).
 
@@ -78,7 +78,7 @@ Stage 2: semconv/templates/registry/cue/
           ├─▶ cue.mod/gen/otel_semconv/semconv_gen.cue (#AttributeKey, #AttributeValue, #SpanSpec, #WorkflowStage, #WorkflowStageSpan)
           ├─▶ Go instrumentation constants (optional target)
           └─▶ Markdown docs via templates/docs/markdown (optional target)
-Stage 3: contracts/  (CUE v0.18.1 + @experiment flags)
+Stage 3: contracts/  (CUE v0.19.0 + @experiment flags)
    ├─ Parallel inputs: cue get go (allGoSubPackages) & cue import jsonschema (allJsonSchemas)
    ├─ Weaver inputs:   allWeaverUpstreams -> cue.mod/gen/otel_semconv/
    └─ Lattice unification + function contracts:
@@ -88,7 +88,7 @@ Stage 3: contracts/  (CUE v0.18.1 + @experiment flags)
           │
           ▼  cue fmt && cue vet -c ./contracts/...
 Stage 4: Go Runtime Evaluation (cue_go_api / pkg/guard)
-   └─ embed.FS -> load.Config.FS -> cuelang.org/go (v0.18.1) Validate (`agy-admin guard <tree|seed|topology|workflow|merge|span>`)
+   └─ embed.FS -> load.Config.FS -> cuelang.org/go (v0.19.0) Validate (`agy-admin guard <tree|seed|topology|workflow|merge|span>`)
 ```
 
 ## Key Files
@@ -97,7 +97,7 @@ Stage 4: Go Runtime Evaluation (cue_go_api / pkg/guard)
 | --- | --- |
 | `plugin.json` / `hooks.json` | Native Antigravity Agent Plugin manifest (Draft 2020-12) and lifecycle hooks (`PreInvocation`, `PreToolUse`, `Stop`), projected from `contracts/agy/plugin_manifest.cue` and verified by `integrity.cue` + `agy plugin validate --strict .`. |
 | `agents/agy-admin.md` | Bundled `mainAgent: true` / `subagent: true` governance agent (`agy --agent agy-admin`). |
-| `rules/AGENTS.md` | Always-on plugin governance rules (CUE v0.18.1 authority, per-workspace policy overlays, swarm discipline, redaction). |
+| `rules/AGENTS.md` | Always-on plugin governance rules (CUE v0.19.0 authority, per-workspace policy overlays, swarm discipline, redaction). |
 | `skills/{agy-admin-policy,agy-admin-gates}/` | Progressive-disclosure skills for managing per-workspace guard overlays and running embedded CUE contract gates. |
 | `cmd/agy-admin/` & `scripts/agy-admin-hook.sh` | Go CLI (`hook`, `policy`, `guard <tree\|seed\|topology\|workflow\|merge\|span>`, `version`) with embedded CUE contracts (`embed.go`) and fail-closed hook launcher (`PLUGIN_DATA` cached build). |
 | `scripts/workflow_*.sh` | Contract-gated Basic Workflow orchestration and cleanup scripts (`workflow_lib.sh`, `workflow_seed_integration.sh`, `workflow_create_worker.sh`, `workflow_open_pr.sh`, `workflow_cleanup_worktree.sh`, `workflow_verify.sh`) driving locked `integration/main`, unlocked worker worktrees, PR creation, and immediate post-merge pruning via `agy-admin guard`. |
@@ -108,7 +108,7 @@ Stage 4: Go Runtime Evaluation (cue_go_api / pkg/guard)
 | `scripts/weaver_resolve_and_check.rs` | RFC 3502 `cargo +nightly -Zscript` (`---` frontmatter) bridge matching `#WeaverBridgeRequest` / `#WeaverBridgeResponse`; executes `weaver registry check --v2`, `package --v2`, and `generate --v2`. |
 | `semconv/model/manifest.yaml` | Local `agy.*` Weaver V2 registry definition manifest (`file_format: definition_manifest/2.0`) declaring `semantic-conventions-genai` as its single direct dependency. Isolated under `model/` so `weaver` does not parse `semconv/templates/**/*.yaml` as semconv YAML. |
 | `semconv/templates/registry/cue/` | Weaver Forge config (`weaver.yaml`) and MiniJinja template (`semconv.cue.j2`) emitting `semconv_gen.cue` (including `#WorkflowStage` and `#WorkflowStageSpan`). |
-| `contracts/agy/telemetry_contracts.cue` | CUE v0.18.1 policy and function-contract layer unifying Weaver-generated semconv types with `agy` runtime rules. |
+| `contracts/agy/telemetry_contracts.cue` | CUE v0.19.0 policy and function-contract layer unifying Weaver-generated semconv types with `agy` runtime rules. |
 | `contracts/agy/manual_schemas.cue` | Closed `#{...}` CUE definitions for Antigravity config, native hook I/O protojson contracts, and CLI JSON payloads (`sidecar.json`, `config.json`, `hooks.json`, `mcp_config.json`, headless JSON/NDJSON). |
 | `contracts/agy/runtime_policy.cue` | `@experiment(functions, openlists, try, shortcircuit)` dual MCP path check, Desktop-only sidecar admission gate, and OTel resource bindings. |
 | `contracts/common/weaver_bridge.cue` | `#WeaverBridgeRequest` / `#WeaverBridgeResponse` contract schemas and exported `defaultBridgeRequest`. |
@@ -155,7 +155,7 @@ When writing `semconv.cue.j2`, match the schema version your installed `weaver` 
 
 Generate using the materialized output directly rather than round-tripping through `weaver registry json-schema` (which describes Weaver's own document formats, not your telemetry attributes).
 
-## Stage 3: CUE v0.18.1 + Experiments Layer
+## Stage 3: CUE v0.19.0 + Experiments Layer
 
 `contracts/registry.cue` tracks:
 
@@ -164,7 +164,7 @@ cueExperiments: ["functions", "openlists", "try", "shortcircuit"]
 ```
 
 * **Per-file opt-in:** Enable language experiments at the top of files that use them (`@experiment(functions, openlists, try, shortcircuit)`).
-* **`embed` stability:** `embed` (`3264-embed.md`) is a **global** `CUE_EXPERIMENT` that has been stable since `v0.14.0`; do not add `"embed"` to `cueExperiments` or `@experiment(embed)` headers (rejected as `unknown experiment "embed"` in `cue v0.18.1`).
+* **`embed` stability:** `embed` (`3264-embed.md`) is a **global** `CUE_EXPERIMENT` that has been stable since `v0.14.0`; do not add `"embed"` to `cueExperiments` or `@experiment(embed)` headers (rejected as `unknown experiment "embed"` in `cue v0.19.0`).
 * **Stable `v0.18.0+` syntax (`aliasv2` & `explicitopen`):** Both are permanently enabled in `v0.18.0+`. Use postfix aliases (`[#DomainID]~(ID, _)` instead of `[ID=#DomainID]`), and when embedding a struct definition (`#A`), use `#A...` if the enclosing struct needs to remain open for additional fields.
 
 ## Stage 4: Baseline Validation Commands
@@ -200,7 +200,7 @@ cue fmt ./cue.mod/gen/otel_semconv/semconv_gen.cue ./contracts/...
 cue vet -c ./contracts/...
 ```
 
-For runtime evaluation (`cue_go_api`), confirm `cue.mod/module.cue` specifies `language: version: "v0.18.1"` and pass `embed.FS` directly into native `load.Config.FS` via `pkg/guard/loader.go` (`FS` and `Overlay` are mutually exclusive in `cuelang.org/go v0.18.1`). Run `just check` (`just vet` + `just test` + `just plugin-validate`), `just show-sync`, `just weaver-gen`, `just plugin-gen`, or `just weaver-diff <baseline>` to drive the pipeline.
+For runtime evaluation (`cue_go_api`), confirm `cue.mod/module.cue` specifies `language: version: "v0.19.0"` and pass `embed.FS` directly into native `load.Config.FS` via `pkg/guard/loader.go` (`FS` and `Overlay` are mutually exclusive in `cuelang.org/go v0.19.0`). Run `just check` (`just vet` + `just test` + `just plugin-validate`), `just show-sync`, `just weaver-gen`, `just plugin-gen`, or `just weaver-diff <baseline>` to drive the pipeline.
 
 ### Embedded CLI Guard Subcommands (`agy-admin guard`)
 

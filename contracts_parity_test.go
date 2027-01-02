@@ -1,6 +1,6 @@
 // contracts_parity_test.go
 //
-// Runtime parity harness verifying that `cuelang.org/go v0.18.1` loads and
+// Runtime parity harness verifying that `cuelang.org/go` (pinned CUE-edge v0.19.0) loads and
 // evaluates the embedded CUE module directly via native `load.Config.FS`
 // (`pkg/guard/loader.go`) identically to `cue vet -c ./...`.
 package agyadmin_test
@@ -29,6 +29,8 @@ func TestLoadConfigFSParity(t *testing.T) {
 		"./contracts",
 		"./contracts/common",
 		"./contracts/agy",
+		"./contracts/upstream",
+		"./contracts/brain_workflow",
 		"./contracts/basic_workflow",
 		"./contracts/basic_workflow/conversation",
 		"./contracts/basic_workflow/planning",
@@ -45,6 +47,8 @@ func TestLoadConfigFSParity(t *testing.T) {
 		"contracts",
 		"common",
 		"agy",
+		"upstream",
+		"brain_workflow",
 		"basic_workflow",
 		"conversation",
 		"planning",
@@ -1890,6 +1894,175 @@ func TestLiveRepoWorktreeTopologyParity(t *testing.T) {
 		}
 		if v.OK || !containsSubstring(v.Violations, "must be located under '~/src/worktrees/*'") {
 			t.Fatalf("expected worker worktree outside ~/src/worktrees/* to be rejected, got %+v", v)
+		}
+	})
+}
+
+func TestUpstreamWorkflowRouterContract(t *testing.T) {
+	g, err := guard.LoadEmbeddedContracts(contractFS, "./contracts/upstream")
+	if err != nil {
+		t.Fatalf("LoadEmbeddedContracts(upstream): %v", err)
+	}
+	val, ok := g.Package("upstream")
+	if !ok {
+		t.Fatalf("missing package upstream")
+	}
+	ctx := g.Context()
+
+	modSchema := val.LookupPath(cue.ParsePath("#WorkflowRouterJustModule"))
+	if err := modSchema.Err(); err != nil {
+		t.Fatalf("lookup #WorkflowRouterJustModule: %v", err)
+	}
+	recipeSchema := val.LookupPath(cue.ParsePath("#WorkflowRouterRecipe"))
+	if err := recipeSchema.Err(); err != nil {
+		t.Fatalf("lookup #WorkflowRouterRecipe: %v", err)
+	}
+
+	t.Run("valid_router_module", func(t *testing.T) {
+		valid := ctx.CompileString(`{
+			source:      "workflow/justfile"
+			module_path: ""
+			first:       "brain-ls"
+			doc:         null
+			groups:      ["readonly"]
+			unexports:   []
+			settings: {
+				dotenv_load:     true
+				dotenv_required: true
+				dotenv_path:     "bootstrap.env"
+				shell:           null
+			}
+			recipes: "brain-ls": {
+				name:     "brain-ls"
+				namepath: "brain-ls"
+				private:  false
+				doc:      "List staged brain entries"
+				attributes: [
+					"private",
+					{group: "readonly"},
+					{script: {command: "uv", arguments: ["run", "--python-preference", "only-system", "--with", "xonsh>=0.25", "xonsh", "--no-rc"]}},
+				]
+			}
+			modules: {}
+		}`)
+		if err := modSchema.Unify(valid).Validate(cue.Concrete(true)); err != nil {
+			t.Fatalf("expected valid router module to pass, got: %v", err)
+		}
+	})
+
+	negCases := []struct {
+		name  string
+		attrs string
+	}{
+		{"empty_attrs", `[]`},
+		{"one_attr", `[{group: "readonly"}]`},
+		{"missing_script", `["private", {group: "readonly"}]`},
+		{"missing_group", `["private", {script: {command: "uv", arguments: ["run", "--python-preference", "only-system", "--with", "xonsh>=0.25", "xonsh", "--no-rc"]}}]`},
+		{"dup_group", `[{group: "readonly"}, {group: "mutating"}, {script: {command: "uv", arguments: ["run", "--python-preference", "only-system", "--with", "xonsh>=0.25", "xonsh", "--no-rc"]}}]`},
+		{"dup_script", `[{group: "readonly"}, {script: {command: "uv", arguments: ["run", "--python-preference", "only-system", "--with", "xonsh>=0.25", "xonsh", "--no-rc"]}}, {script: {command: "uv", arguments: ["run", "--python-preference", "only-system", "--with", "xonsh>=0.25", "xonsh", "--no-rc"]}}]`},
+		{"bad_script", `[{group: "readonly"}, {script: {command: "python3.15", arguments: ["-c", "crash"]}}]`},
+		{"bare_script", `[{group: "readonly"}, "script"]`},
+		{"bad_group", `[{group: "evil"}, {script: {command: "uv", arguments: ["run", "--python-preference", "only-system", "--with", "xonsh>=0.25", "xonsh", "--no-rc"]}}]`},
+	}
+	for _, tc := range negCases {
+		t.Run("rejects_"+tc.name, func(t *testing.T) {
+			fx := ctx.CompileString(`{
+				name: "bad", namepath: "bad", private: false, doc: null
+				attributes: ` + tc.attrs + `
+			}`)
+			if err := recipeSchema.Unify(fx).Validate(cue.Concrete(true)); err == nil {
+				t.Fatalf("expected %s to be rejected, but validation succeeded", tc.name)
+			}
+		})
+	}
+}
+
+func TestBrainWorkflowContracts(t *testing.T) {
+	g, err := guard.LoadEmbeddedContracts(contractFS, "./contracts/brain_workflow")
+	if err != nil {
+		t.Fatalf("LoadEmbeddedContracts(brain_workflow): %v", err)
+	}
+	val, ok := g.Package("brain_workflow")
+	if !ok {
+		t.Fatalf("missing package brain_workflow")
+	}
+	ctx := g.Context()
+
+	t.Run("brain_push_invocation", func(t *testing.T) {
+		def := val.LookupPath(cue.ParsePath("#BrainPushInvocation"))
+		good := ctx.CompileString(`{
+			file: "/tmp/artifact.json"
+			brain: "kernel"
+			kind: "cross_brain_turn"
+			stage_dir: "/tmp/stage"
+			rclone_tpslimit: 4
+			rclone_tpslimit_burst: 8
+		}`)
+		if err := def.Unify(good).Validate(cue.Concrete(true)); err != nil {
+			t.Fatalf("expected valid #BrainPushInvocation, got: %v", err)
+		}
+		badBrain := ctx.CompileString(`{
+			file: "/tmp/artifact.json"
+			brain: "gemini"
+			kind: "cross_brain_turn"
+			stage_dir: "/tmp/stage"
+			rclone_tpslimit: 4
+			rclone_tpslimit_burst: 8
+		}`)
+		if err := def.Unify(badBrain).Validate(cue.Concrete(true)); err == nil {
+			t.Fatalf("expected brain=gemini to be rejected")
+		}
+	})
+
+	t.Run("bootstrap_env_contract", func(t *testing.T) {
+		def := val.LookupPath(cue.ParsePath("#BootstrapEnvContract"))
+		good := ctx.CompileString(`{
+			CUE_VERSION: "v0.19.0-0.dev.0.20261225232148-95018159ac01"
+			WEAVER_VERSION: "v0.30.0"
+			UV_PYTHON_PREFERENCE: "only-system"
+			XONSH_NO_FG_TAKEOVER: "1"
+			BRAIN_PUSH_BIN: "brain-push"
+			KERNEL_CONTRACTS_DIR: "src/kernel"
+			LEDGER_STAGE_ROOT: ".local/share/external-observer/ledger"
+		}`)
+		if err := def.Unify(good).Validate(cue.Concrete(true)); err != nil {
+			t.Fatalf("expected valid #BootstrapEnvContract, got: %v", err)
+		}
+		badPref := ctx.CompileString(`{
+			CUE_VERSION: "v0.19.0-0.dev.0.20261225232148-95018159ac01"
+			WEAVER_VERSION: "v0.30.0"
+			UV_PYTHON_PREFERENCE: "managed"
+			XONSH_NO_FG_TAKEOVER: "1"
+			BRAIN_PUSH_BIN: "brain-push"
+			KERNEL_CONTRACTS_DIR: "src/kernel"
+			LEDGER_STAGE_ROOT: ".local/share/external-observer/ledger"
+		}`)
+		if err := def.Unify(badPref).Validate(cue.Concrete(true)); err == nil {
+			t.Fatalf("expected managed Python preference to be rejected")
+		}
+	})
+
+	t.Run("router_safety_policy", func(t *testing.T) {
+		def := val.LookupPath(cue.ParsePath("#RouterSafetyPolicy"))
+		good := ctx.CompileString(`{
+			eval_timeout_ms: 150
+			dry_run_default: true
+			fail_closed: true
+			block_subagent_direct_just: true
+			block_subagent_brain_push_apply: true
+		}`)
+		if err := def.Unify(good).Validate(cue.Concrete(true)); err != nil {
+			t.Fatalf("expected valid #RouterSafetyPolicy, got: %v", err)
+		}
+		badTimeout := ctx.CompileString(`{
+			eval_timeout_ms: 151
+			dry_run_default: true
+			fail_closed: true
+			block_subagent_direct_just: true
+			block_subagent_brain_push_apply: true
+		}`)
+		if err := def.Unify(badTimeout).Validate(cue.Concrete(true)); err == nil {
+			t.Fatalf("expected eval_timeout_ms=151 to be rejected")
 		}
 	})
 }

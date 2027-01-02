@@ -16,8 +16,10 @@ concurrency:
   cancel-in-progress: ${{ github.ref != 'refs/heads/main' && github.ref != 'refs/heads/integration/main' }}
 
 env:
-  CUE_VERSION: v0.18.1
+  CUE_VERSION: v0.19.0-0.dev.0.20261225232148-95018159ac01
   WEAVER_VERSION: v0.30.0
+  # Temporary linker dead-code elimination workaround (go.dev/issue/82062).
+  GO_BUILD_TAGS: cuenotemplate
 
 jobs:
   cue-vet:
@@ -92,12 +94,12 @@ jobs:
           echo "$(go env GOPATH)/bin" >> "$GITHUB_PATH"
 
       - name: Run Go runtime guard, hookguard, CLI, and parity tests
-        run: go test -v ./...
+        run: go test -tags="${GO_BUILD_TAGS}" -v ./...
 
       - name: Run staged synthetic agy-admin CLI contract gates
         run: |
           BIN="${RUNNER_TEMP}/agy-admin"
-          go build -o "$BIN" ./cmd/agy-admin
+          go build -tags="${GO_BUILD_TAGS}" -o "$BIN" ./cmd/agy-admin
           "$BIN" version
           "$BIN" policy check --workspace .
           cue export ./contracts/basic_workflow -e _sampleEnvelope.worktree.seed.treeSnapshot --out json | "$BIN" guard tree

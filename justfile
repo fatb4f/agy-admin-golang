@@ -1,6 +1,8 @@
 set shell := ["bash", "-euo", "pipefail", "-c"]
 
 cue_bin := env("CUE_BIN", "cue")
+# Temporary linker dead-code elimination workaround (go.dev/issue/82062).
+go_build_tags := "cuenotemplate"
 
 # Run full offline contract + integrity + Go parity + strict Antigravity plugin gate
 check: vet test plugin-validate
@@ -26,12 +28,12 @@ plugin-validate:
 # Build local agy-admin binary for fast hook & CLI execution
 build:
     mkdir -p bin
-    go build -o bin/agy-admin ./cmd/agy-admin
+    go build -tags="{{go_build_tags}}" -o bin/agy-admin ./cmd/agy-admin
     rm -f bin/.agy-admin.stamp
 
 # Build, validate, and install the agy-admin plugin into the local Antigravity environment
 install-plugin: plugin-validate
-    go install ./cmd/agy-admin
+    go install -tags="{{go_build_tags}}" ./cmd/agy-admin
     agy plugin install .
 
 # Export derived registry views (inspect without mutating)
@@ -45,7 +47,7 @@ show-sync:
 
 # Run Go load.Config.FS parity, hookguard, and CLI tests
 test:
-    go test -v ./...
+    go test -tags="{{go_build_tags}}" -v ./...
 
 # Sync Go projections (`cue get go`) from contracts/registry.cue
 sync-go: vet

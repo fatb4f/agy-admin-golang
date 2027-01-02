@@ -209,7 +209,7 @@ func computeCacheKey(schemaHash, sourceKind, sourcePath string, overlayBytes []b
 }
 
 // ResolvePolicy resolves and strictly validates the effective guard policy for a
-// target workspace using embedded CUE v0.18.1 contracts, with disk caching for
+// target workspace using embedded CUE v0.19.0 contracts, with disk caching for
 // sub-5ms steady-state hook invocations.
 func ResolvePolicy(efs fs.FS, opts ResolveOptions) (ResolvedPolicy, error) {
 	workspaceRoot := FindWorkspaceRoot(opts.Cwd, opts.WorkspacePaths)

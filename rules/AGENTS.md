@@ -2,8 +2,8 @@
 
 When the `agy-admin` plugin is active, follow these invariants across every workspace:
 
-## 1. Contract-First CUE v0.18.1 Authority
-- Treat CUE (`v0.18.1`) schemas as the single semantic and policy authority. Never hand-edit generated files (such as `cue.mod/gen/**`, projected JSON manifests, or Weaver outputs); edit the owning `.cue` or Weaver `.yaml` model and regenerate.
+## 1. Contract-First CUE v0.19.0 Authority
+- Treat CUE (`v0.19.0`) schemas as the single semantic and policy authority. Never hand-edit generated files (such as `cue.mod/gen/**`, projected JSON manifests, or Weaver outputs); edit the owning `.cue` or Weaver `.yaml` model and regenerate.
 - Enable per-file experiments explicitly with `@experiment(functions, openlists, try, shortcircuit)` where needed. Never add `"embed"` to `@experiment(...)` (`@extern(embed)` is global and stable since CUE `v0.14.0`).
 - Use CUE `v0.18.0+` postfix aliases (`~X` / `~(K,V)`) and explicit open embeddings (`#Def...`).
 
