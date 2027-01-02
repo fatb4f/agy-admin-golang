@@ -384,3 +384,43 @@ func TestBootstrapEnvAndDoctor(t *testing.T) {
 		t.Fatalf("unexpected doctor report: %+v", doc)
 	}
 }
+
+func TestRepoWorkflowJustfileValidates(t *testing.T) {
+	jfPath, err := filepath.Abs(filepath.Join("..", "..", "workflow", "justfile"))
+	if err != nil {
+		t.Fatalf("abs workflow/justfile: %v", err)
+	}
+	r, err := NewRouter(agyadmin.ContractFS, RouterOptions{})
+	if err != nil {
+		t.Fatalf("NewRouter: %v", err)
+	}
+	mod, hit1, err := r.LoadJustfile(jfPath)
+	if err != nil {
+		t.Fatalf("LoadJustfile workflow/justfile: %v", err)
+	}
+	if hit1 {
+		t.Fatalf("expected cache miss on initial load")
+	}
+	if len(mod.Recipes) != 11 {
+		t.Fatalf("expected 11 recipes in workflow/justfile, got %d", len(mod.Recipes))
+	}
+	mutating, readonly := 0, 0
+	for _, meta := range mod.Recipes {
+		switch meta.Group {
+		case "mutating":
+			mutating++
+		case "readonly":
+			readonly++
+		}
+	}
+	if mutating != 7 || readonly != 4 {
+		t.Fatalf("expected 7 mutating and 4 readonly recipes, got mutating=%d readonly=%d", mutating, readonly)
+	}
+
+	start := time.Now()
+	_, hit2, err := r.LoadJustfile(jfPath)
+	elapsed := time.Since(start)
+	if err != nil || !hit2 || elapsed > 150*time.Millisecond {
+		t.Fatalf("warm cache check failed: hit=%v elapsed=%v err=%v", hit2, elapsed, err)
+	}
+}

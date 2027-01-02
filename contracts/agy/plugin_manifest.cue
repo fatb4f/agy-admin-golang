@@ -109,3 +109,25 @@ pluginHooks: #AgyHooksConfig & {
 		]
 	}
 }
+
+pluginMCPConfig: #AgyMCPConfig & {
+	mcpServers: {
+		workflow: {
+			command: "agy-admin"
+			args: [
+				"mcp",
+				"serve",
+				"--just-router",
+				"--justfile",
+				"workflow:./workflow/justfile",
+			]
+			env: {
+				UV_PYTHON_PREFERENCE: "only-system"
+				XONSH_NO_FG_TAKEOVER: "1"
+			}
+		}
+	}
+}
+
+// Compile-time guardrail: require --just-router so mcp_config.json can never bypass CUE validation.
+_mcpRequiresJustRouter: [for a in pluginMCPConfig.mcpServers.workflow.args if a == "--just-router" {a}] & ["--just-router"]

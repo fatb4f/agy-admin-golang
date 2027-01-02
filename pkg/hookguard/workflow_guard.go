@@ -97,21 +97,32 @@ func CheckWorkflowWrite(rawPath, cwd string, policy Policy) (decision string, re
 //   - blocks direct `git commit` on main/master/integration/*
 //   - blocks direct `git push` to main/master and force pushes to main/integration/main
 //   - blocks `git worktree add` targeting paths outside ~/src/worktrees/* (or AGY_WORKTREE_ROOT)
+var mutatingRouterRecipes = map[string]bool{
+	"workflow-seed-integration": true,
+	"workflow-create-worker":    true,
+	"workflow-commit":           true,
+	"workflow-push":             true,
+	"workflow-open-pr":          true,
+	"workflow-merge-pr":         true,
+	"workflow-cleanup-worktree": true,
+	"sync-brain":                true,
+}
+
 func CheckWorkflowCommand(cmdLine, cwd string, policy Policy) (decision string, reason string, matched bool) {
 	if !policy.EnableWorkflowGate || strings.TrimSpace(cmdLine) == "" {
 		return "allow", "", false
 	}
 	home, _ := os.UserHomeDir()
-	return checkWorkflowCommandRecursive(cmdLine, cwd, home, 0)
+	return checkWorkflowCommandRecursive(cmdLine, cwd, home, policy.EnableRouterInterlock, 0)
 }
 
-func checkWorkflowCommandRecursive(cmdLine, cwd, home string, depth int) (string, string, bool) {
+func checkWorkflowCommandRecursive(cmdLine, cwd, home string, interlock bool, depth int) (string, string, bool) {
 	if depth > 4 || strings.TrimSpace(cmdLine) == "" {
 		return "allow", "", false
 	}
 	segments, subshells := splitShellSegments(cmdLine)
 	for _, sub := range subshells {
-		if dec, reason, matched := checkWorkflowCommandRecursive(sub, cwd, home, depth+1); matched {
+		if dec, reason, matched := checkWorkflowCommandRecursive(sub, cwd, home, interlock, depth+1); matched {
 			return dec, reason, true
 		}
 	}
@@ -120,14 +131,14 @@ func checkWorkflowCommandRecursive(cmdLine, cwd, home string, depth int) (string
 		if len(tokens) == 0 {
 			continue
 		}
-		if dec, reason, matched := inspectWorkflowCommandTokens(tokens, cwd, home, depth); matched {
+		if dec, reason, matched := inspectWorkflowCommandTokens(tokens, cwd, home, interlock, depth); matched {
 			return dec, reason, true
 		}
 	}
 	return "allow", "", false
 }
 
-func inspectWorkflowCommandTokens(tokens []string, cwd, home string, depth int) (string, string, bool) {
+func inspectWorkflowCommandTokens(tokens []string, cwd, home string, interlock bool, depth int) (string, string, bool) {
 	i := 0
 	for i < len(tokens) {
 		tok := tokens[i]
@@ -137,7 +148,7 @@ func inspectWorkflowCommandTokens(tokens []string, cwd, home string, depth int) 
 		}
 		base := commandBasename(tok)
 		if base == "eval" {
-			return checkWorkflowCommandRecursive(strings.Join(tokens[i+1:], " "), cwd, home, depth+1)
+			return checkWorkflowCommandRecursive(strings.Join(tokens[i+1:], " "), cwd, home, interlock, depth+1)
 		}
 		if transparentWrappers[base] {
 			i = advancePastWrapper(base, tokens, i)
@@ -148,7 +159,7 @@ func inspectWorkflowCommandTokens(tokens []string, cwd, home string, depth int) 
 				arg := tokens[j]
 				if arg == "-c" || arg == "-lc" || arg == "-ec" || arg == "-cl" {
 					if j+1 < len(tokens) {
-						return checkWorkflowCommandRecursive(tokens[j+1], cwd, home, depth+1)
+						return checkWorkflowCommandRecursive(tokens[j+1], cwd, home, interlock, depth+1)
 					}
 					break
 				}
@@ -156,14 +167,25 @@ func inspectWorkflowCommandTokens(tokens []string, cwd, home string, depth int) 
 			return "allow", "", false
 		}
 		if base == "git" {
-			return checkGitInvocation(tokens[i+1:], cwd, home)
+			return checkGitInvocation(tokens[i+1:], cwd, home, interlock)
+		}
+		if interlock {
+			if base == "gh" {
+				return checkGhInvocation(tokens[i+1:])
+			}
+			if base == "just" {
+				return checkJustInvocation(tokens[i+1:])
+			}
+			if base == "brain-push" {
+				return checkBrainPushInvocation(tokens[i+1:])
+			}
 		}
 		return "allow", "", false
 	}
 	return "allow", "", false
 }
 
-func checkGitInvocation(args []string, cwd, home string) (string, string, bool) {
+func checkGitInvocation(args []string, cwd, home string, interlock bool) (string, string, bool) {
 	repoDir := cwd
 	idx := 0
 	for idx < len(args) {
@@ -194,6 +216,10 @@ func checkGitInvocation(args []string, cwd, home string) (string, string, bool) 
 	sub := strings.ToLower(args[idx])
 	subArgs := args[idx+1:]
 
+	if interlock {
+		return checkGitInvocationInterlock(sub, subArgs, repoDir)
+	}
+
 	switch sub {
 	case "commit":
 		info, ok := inspectGitWorktreeForPath(repoDir)
@@ -216,6 +242,70 @@ func checkGitInvocation(args []string, cwd, home string) (string, string, bool) 
 		}
 	}
 
+	return "allow", "", false
+}
+
+func checkGitInvocationInterlock(sub string, subArgs []string, repoDir string) (string, string, bool) {
+	switch sub {
+	case "add":
+		return denyWorkflowCmd(
+			"Blocked raw 'git add' in run_command. Use MCP tool workflow_workflow-commit with explicit paths_json and message.",
+		)
+	case "commit":
+		return denyWorkflowCmd(
+			"Blocked raw 'git commit' in run_command. Use MCP tool workflow_workflow-commit with explicit paths_json and message.",
+		)
+	case "push":
+		return denyWorkflowCmd(
+			"Blocked raw 'git push' in run_command. Use MCP tool workflow_workflow-push (or workflow_workflow-open-pr with push=true).",
+		)
+	case "worktree":
+		if len(subArgs) >= 1 {
+			switch strings.ToLower(subArgs[0]) {
+			case "add":
+				return denyWorkflowCmd(
+					"Blocked raw 'git worktree add' in run_command. Use MCP tool workflow_workflow-seed-integration or workflow_workflow-create-worker.",
+				)
+			case "remove":
+				return denyWorkflowCmd(
+					"Blocked raw 'git worktree remove' in run_command. Use MCP tool workflow_workflow-cleanup-worktree.",
+				)
+			case "lock", "unlock":
+				return denyWorkflowCmd(fmt.Sprintf(
+					"Blocked raw 'git worktree %s' in run_command. Use MCP tool workflow_workflow-seed-integration or workflow_workflow-cleanup-worktree.",
+					strings.ToLower(subArgs[0]),
+				))
+			}
+		}
+	case "checkout":
+		if hasCheckoutCreateBranchFlag(subArgs) {
+			return denyWorkflowCmd(
+				"Blocked raw 'git checkout -b/-B' in run_command. Use MCP tool workflow_workflow-create-worker.",
+			)
+		}
+	case "switch":
+		if hasSwitchCreateBranchFlag(subArgs) {
+			return denyWorkflowCmd(
+				"Blocked raw 'git switch -c/-C/--create' in run_command. Use MCP tool workflow_workflow-create-worker.",
+			)
+		}
+	case "merge", "rebase", "cherry-pick":
+		if info, protected := protectedBranchInfo(repoDir); protected {
+			return denyWorkflowCmd(fmt.Sprintf(
+				"Blocked raw 'git %s' on protected/detached branch %q in %s. Use MCP tool workflow_workflow-seed-integration or workflow_workflow-merge-pr.",
+				sub, branchLabel(info), info.WorktreeRoot,
+			))
+		}
+	case "reset":
+		if hasFlagBeforeDoubleDash(subArgs, "--hard") {
+			if info, protected := protectedBranchInfo(repoDir); protected {
+				return denyWorkflowCmd(fmt.Sprintf(
+					"Blocked raw 'git reset --hard' on protected/detached branch %q in %s. Use MCP tool workflow_workflow-seed-integration or workflow_workflow-merge-pr.",
+					branchLabel(info), info.WorktreeRoot,
+				))
+			}
+		}
+	}
 	return "allow", "", false
 }
 
@@ -337,6 +427,269 @@ func checkGitWorktreeAdd(args []string, repoDir, home string) (string, string, b
 		), true
 	}
 	return "allow", "", false
+}
+
+func checkGhInvocation(args []string) (string, string, bool) {
+	idx := 0
+	for idx < len(args) {
+		a := args[idx]
+		if a == "--" {
+			idx++
+			break
+		}
+		if a == "-R" || a == "--repo" || a == "--hostname" {
+			idx += 2
+			continue
+		}
+		if strings.HasPrefix(a, "-") {
+			idx++
+			continue
+		}
+		break
+	}
+	if idx >= len(args) {
+		return "allow", "", false
+	}
+	sub := strings.ToLower(args[idx])
+	subArgs := args[idx+1:]
+
+	switch sub {
+	case "pr":
+		if len(subArgs) == 0 {
+			return "allow", "", false
+		}
+		switch strings.ToLower(firstNonFlagToken(subArgs)) {
+		case "create":
+			return denyWorkflowCmd("Blocked raw 'gh pr create' in run_command. Use MCP tool workflow_workflow-open-pr.")
+		case "merge":
+			return denyWorkflowCmd("Blocked raw 'gh pr merge' in run_command. Use MCP tool workflow_workflow-merge-pr.")
+		case "ready":
+			return denyWorkflowCmd("Blocked raw 'gh pr ready' in run_command. Use MCP tool workflow_workflow-open-pr or workflow_workflow-merge-pr.")
+		case "close":
+			return denyWorkflowCmd("Blocked raw 'gh pr close' in run_command. Use MCP tool workflow_workflow-cleanup-worktree or workflow_workflow-merge-pr.")
+		}
+	case "issue":
+		if len(subArgs) == 0 {
+			return "allow", "", false
+		}
+		switch strings.ToLower(firstNonFlagToken(subArgs)) {
+		case "create", "close", "edit", "reopen", "comment", "delete":
+			return denyWorkflowCmd(fmt.Sprintf("Blocked raw 'gh issue %s' in run_command under router interlock.", strings.ToLower(firstNonFlagToken(subArgs))))
+		}
+	case "api":
+		if isMutatingGhAPI(subArgs) {
+			return denyWorkflowCmd("Blocked mutating 'gh api' call in run_command. Read-only GET 'gh api' remains allowed.")
+		}
+	}
+	return "allow", "", false
+}
+
+func checkJustInvocation(args []string) (string, string, bool) {
+	isInspect := false
+	isRouterFile := false
+	for i := 0; i < len(args); i++ {
+		a := args[i]
+		if a == "--dump" || a == "--list" || a == "-l" || a == "--summary" {
+			isInspect = true
+			continue
+		}
+		if a == "-f" || a == "--justfile" {
+			if i+1 < len(args) {
+				if isRouterJustfilePath(args[i+1]) {
+					isRouterFile = true
+				}
+				i++
+			}
+			continue
+		}
+		if strings.HasPrefix(a, "--justfile=") {
+			if isRouterJustfilePath(strings.TrimPrefix(a, "--justfile=")) {
+				isRouterFile = true
+			}
+			continue
+		}
+		if strings.HasPrefix(a, "-f") && len(a) > 2 {
+			if isRouterJustfilePath(a[2:]) {
+				isRouterFile = true
+			}
+			continue
+		}
+		if strings.HasPrefix(a, "-") {
+			continue
+		}
+		if mutatingRouterRecipes[strings.ToLower(a)] {
+			return denyWorkflowCmd(fmt.Sprintf(
+				"Blocked direct 'just %s' invocation in run_command. Route mutations through MCP server agy-admin mcp serve --just-router.",
+				a,
+			))
+		}
+	}
+	if isRouterFile && !isInspect {
+		return denyWorkflowCmd(
+			"Blocked direct 'just' execution against router justfile in run_command (only --dump/--list/--summary allowed).",
+		)
+	}
+	return "allow", "", false
+}
+
+func isRouterJustfilePath(raw string) bool {
+	s := strings.ReplaceAll(strings.TrimSpace(raw), "\\", "/")
+	return strings.HasSuffix(s, "workflow/justfile") || strings.Contains(s, "/.config/agy-admin/justfile")
+}
+
+func checkBrainPushInvocation(args []string) (string, string, bool) {
+	for _, a := range args {
+		if a == "--apply" || a == "-apply" {
+			return denyWorkflowCmd(
+				"Blocked direct 'brain-push --apply' in run_command under router interlock. Use dry-run or route through the parent brain workflow.",
+			)
+		}
+		if strings.HasPrefix(a, "--apply=") || strings.HasPrefix(a, "-apply=") {
+			val := strings.ToLower(strings.TrimSpace(a[strings.IndexByte(a, '=')+1:]))
+			if val != "false" && val != "0" {
+				return denyWorkflowCmd(
+					"Blocked direct 'brain-push --apply' in run_command under router interlock. Use --dry-run or route through the parent brain workflow.",
+				)
+			}
+		}
+	}
+	return "allow", "", false
+}
+
+func denyWorkflowCmd(msg string) (string, string, bool) {
+	return "deny", "[agy-admin:workflow-gate] " + msg, true
+}
+
+func protectedBranchInfo(repoDir string) (gitWorktreeInfo, bool) {
+	info, ok := inspectGitWorktreeForPath(repoDir)
+	if !ok || info.Unborn {
+		return gitWorktreeInfo{}, false
+	}
+	if info.Detached || info.Branch == "main" || info.Branch == "master" || info.Branch == "integration/main" || strings.HasPrefix(info.Branch, "integration/") {
+		return info, true
+	}
+	return info, false
+}
+
+func branchLabel(info gitWorktreeInfo) string {
+	if info.Detached {
+		return "HEAD"
+	}
+	return info.Branch
+}
+
+func hasCheckoutCreateBranchFlag(args []string) bool {
+	for _, a := range args {
+		if a == "--" {
+			return false
+		}
+		if a == "-b" || a == "-B" || a == "--orphan" {
+			return true
+		}
+		if (strings.HasPrefix(a, "-b") || strings.HasPrefix(a, "-B")) && len(a) > 2 {
+			return true
+		}
+	}
+	return false
+}
+
+func hasSwitchCreateBranchFlag(args []string) bool {
+	for _, a := range args {
+		if a == "--" {
+			return false
+		}
+		if a == "-c" || a == "-C" || a == "--create" || a == "--force-create" ||
+			strings.HasPrefix(a, "--create=") || strings.HasPrefix(a, "--force-create=") {
+			return true
+		}
+		if (strings.HasPrefix(a, "-c") || strings.HasPrefix(a, "-C")) && len(a) > 2 {
+			return true
+		}
+	}
+	return false
+}
+
+func hasFlagBeforeDoubleDash(args []string, flag string) bool {
+	for _, a := range args {
+		if a == "--" {
+			return false
+		}
+		if a == flag {
+			return true
+		}
+	}
+	return false
+}
+
+func firstNonFlagToken(args []string) string {
+	for i := 0; i < len(args); i++ {
+		a := args[i]
+		if a == "--" {
+			if i+1 < len(args) {
+				return args[i+1]
+			}
+			return ""
+		}
+		if a == "-R" || a == "--repo" || a == "--hostname" {
+			i++
+			continue
+		}
+		if strings.HasPrefix(a, "-") {
+			continue
+		}
+		return a
+	}
+	return ""
+}
+
+func isMutatingGhAPI(args []string) bool {
+	for i := 0; i < len(args); i++ {
+		a := args[i]
+		if a == "--" {
+			break
+		}
+		if a == "-H" || a == "--header" || a == "-q" || a == "--jq" || a == "-t" || a == "--template" ||
+			a == "--cache" || a == "--hostname" || a == "-p" || a == "--preview" {
+			i++
+			continue
+		}
+		if a == "-X" || a == "--method" {
+			if i+1 < len(args) {
+				if isMutatingHTTPMethod(args[i+1]) {
+					return true
+				}
+				i++
+			}
+			continue
+		}
+		if strings.HasPrefix(a, "--method=") {
+			if isMutatingHTTPMethod(strings.TrimPrefix(a, "--method=")) {
+				return true
+			}
+			continue
+		}
+		if strings.HasPrefix(a, "-X") && len(a) > 2 {
+			if isMutatingHTTPMethod(a[2:]) {
+				return true
+			}
+			continue
+		}
+		if a == "-f" || a == "-F" || a == "--field" || a == "--raw-field" || a == "--input" ||
+			strings.HasPrefix(a, "--field=") || strings.HasPrefix(a, "--raw-field=") || strings.HasPrefix(a, "--input=") ||
+			(strings.HasPrefix(a, "-f") && len(a) > 2) || (strings.HasPrefix(a, "-F") && len(a) > 2) {
+			return true
+		}
+	}
+	return false
+}
+
+func isMutatingHTTPMethod(m string) bool {
+	switch strings.ToUpper(strings.TrimSpace(m)) {
+	case "POST", "PUT", "PATCH", "DELETE":
+		return true
+	default:
+		return false
+	}
 }
 
 func isContractedWorktreeRoot(path string) bool {

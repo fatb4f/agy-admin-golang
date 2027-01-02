@@ -190,3 +190,71 @@ func TestDispatchWorkflowGateEndToEnd(t *testing.T) {
 		t.Fatalf("expected workflow-gate deny, got %+v", out)
 	}
 }
+
+func TestCheckWorkflowCommandRouterInterlock(t *testing.T) {
+	primaryDir, wtRoot := initWorkflowTestRepo(t)
+	t.Setenv("AGY_WORKTREE_ROOT", wtRoot)
+	workerWT := filepath.Join(wtRoot, "demo-repo", "feat-ok")
+	runGitCmd(t, primaryDir, "worktree", "add", "-b", "feat/ok", workerWT, "main")
+
+	policy := hookguard.Policy{
+		EnableWorkflowGate:    true,
+		EnableRouterInterlock: true,
+	}
+
+	tests := []struct {
+		name     string
+		cwd      string
+		cmd      string
+		wantDeny bool
+	}{
+		// Raw mutating git denied
+		{"deny_git_add", workerWT, "git add foo.go", true},
+		{"deny_git_commit", workerWT, `git commit -m "feat: x"`, true},
+		{"deny_git_push", workerWT, "git push -u origin feat/ok", true},
+		{"deny_git_worktree_add", primaryDir, "git worktree add -b feat/new " + filepath.Join(wtRoot, "demo-repo", "feat-new") + " main", true},
+		{"deny_git_worktree_remove", primaryDir, "git worktree remove " + workerWT, true},
+		{"deny_git_worktree_lock", primaryDir, "git worktree lock " + workerWT, true},
+		{"deny_git_checkout_b", primaryDir, "git checkout -b feat/bad", true},
+		{"deny_git_switch_c", primaryDir, "git switch -c feat/bad", true},
+		{"deny_git_merge_on_main", primaryDir, "git merge feat/ok", true},
+		{"deny_git_reset_hard_on_main", primaryDir, "git reset --hard HEAD~1", true},
+		// Raw mutating gh denied
+		{"deny_gh_pr_create", workerWT, `gh pr create --title "x" --body "y"`, true},
+		{"deny_gh_pr_merge", primaryDir, "gh pr merge 12", true},
+		{"deny_gh_api_post", primaryDir, "gh api -X POST repos/o/r/milestones -f title=m", true},
+		{"deny_gh_api_field", primaryDir, "gh api repos/o/r/issues -f title=x", true},
+		// Subagent shell bypass closure
+		{"deny_just_router_workflow_file", workerWT, "just -f workflow/justfile workflow-verify", true},
+		{"deny_just_router_home_file", workerWT, "just --justfile ~/.config/agy-admin/justfile pull-ledger", true},
+		{"deny_just_mutating_recipe", workerWT, "just workflow-commit", true},
+		{"deny_just_sync_brain", workerWT, "just sync-brain", true},
+		{"deny_brain_push_apply", workerWT, "brain-push --file /tmp/t.json --apply", true},
+		{"deny_brain_push_apply_true", workerWT, "brain-push --file /tmp/t.json --apply=true", true},
+		// Read-only / safe operations allowed
+		{"allow_git_status", primaryDir, "git status --short", false},
+		{"allow_git_diff", primaryDir, "git diff --stat", false},
+		{"allow_gh_pr_view", primaryDir, "gh pr view 12 --json number,state", false},
+		{"allow_gh_pr_list", primaryDir, "gh pr list --state open", false},
+		{"allow_gh_api_get", primaryDir, "gh api repos/o/r --jq .default_branch", false},
+		{"allow_just_vet", workerWT, "just vet", false},
+		{"allow_just_dump_router", workerWT, "just --justfile workflow/justfile --dump --dump-format json", false},
+		{"allow_just_list_router", workerWT, "just -f workflow/justfile --list", false},
+		{"allow_brain_push_dry_run", workerWT, "brain-push --file /tmp/t.json --dry-run", false},
+		{"allow_brain_push_apply_false", workerWT, "brain-push --file /tmp/t.json --apply=false", false},
+		{"allow_brain_push_validate_only", workerWT, "brain-push --file /tmp/t.json --validate-only", false},
+	}
+
+	for _, tc := range tests {
+		t.Run(tc.name, func(t *testing.T) {
+			dec, reason, matched := hookguard.CheckWorkflowCommand(tc.cmd, tc.cwd, policy)
+			if tc.wantDeny {
+				if !matched || dec != "deny" {
+					t.Fatalf("expected deny for %q, got dec=%q matched=%v reason=%q", tc.cmd, dec, matched, reason)
+				}
+			} else if matched || dec == "deny" {
+				t.Fatalf("expected allow for %q, got dec=%q matched=%v reason=%q", tc.cmd, dec, matched, reason)
+			}
+		})
+	}
+}
