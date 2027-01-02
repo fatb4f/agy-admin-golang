@@ -15,10 +15,11 @@ vet:
     {{cue_bin}} vet -c github.com/agy-admin/agy-admin-go/cue.mod/gen/github_api/graphql
     {{cue_bin}} vet -c github.com/agy-admin/agy-admin-go/cue.mod/gen/github_api/gh_cli
 
-# Project plugin.json and hooks.json from authoritative contracts/agy/plugin_manifest.cue
+# Project plugin.json, hooks.json, and mcp_config.json from authoritative contracts/agy/plugin_manifest.cue
 plugin-gen:
     {{cue_bin}} export ./contracts/agy -e pluginManifest --out json > plugin.json
     {{cue_bin}} export ./contracts/agy -e pluginHooks --out json > hooks.json
+    {{cue_bin}} export ./contracts/agy -e pluginMCPConfig --out json > mcp_config.json
     just vet
 
 # Validate this repository as a strict Antigravity Agent Plugin (Gate G6)

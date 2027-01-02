@@ -1,0 +1,18 @@
+{
+    "mcpServers": {
+        "workflow": {
+            "command": "agy-admin",
+            "args": [
+                "mcp",
+                "serve",
+                "--just-router",
+                "--justfile",
+                "workflow:./workflow/justfile"
+            ],
+            "env": {
+                "UV_PYTHON_PREFERENCE": "only-system",
+                "XONSH_NO_FG_TAKEOVER": "1"
+            }
+        }
+    }
+}

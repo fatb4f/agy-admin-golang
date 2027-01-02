@@ -64,6 +64,9 @@ jobs:
         run: |
           cue export ./contracts/agy -e pluginManifest --out json | diff -u plugin.json -
           cue export ./contracts/agy -e pluginHooks --out json | diff -u hooks.json -
+          cue export ./contracts/agy -e pluginMCPConfig --out json | diff -u mcp_config.json -
+          test -f workflow/justfile
+          test -f workflow/workflow_lib.xsh
           test -f assets/logo.svg
           test -f agents/agy-admin.md
           test -f rules/AGENTS.md
@@ -92,6 +95,12 @@ jobs:
         run: |
           go install "cuelang.org/go/cmd/cue@${CUE_VERSION}"
           echo "$(go env GOPATH)/bin" >> "$GITHUB_PATH"
+
+      - name: Set up just
+        uses: extractions/setup-just@v2
+
+      - name: Set up uv
+        uses: astral-sh/setup-uv@v5
 
       - name: Run Go runtime guard, hookguard, CLI, and parity tests
         run: go test -tags="${GO_BUILD_TAGS}" -v ./...

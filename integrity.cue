@@ -15,12 +15,15 @@ _manifest:   _ @embed(file="semconv/model/manifest.yaml", type=yaml)
 _weaver:     _ @embed(file="semconv/templates/registry/cue/weaver.yaml", type=yaml)
 _pluginJSON: _ @embed(file="plugin.json", type=json)
 _hooksJSON:  _ @embed(file="hooks.json", type=json)
+_mcpJSON:    _ @embed(file="mcp_config.json", type=json)
 
-// Verify Antigravity plugin manifest & hooks match authoritative CUE contracts & Draft 2020-12 schema
+// Verify Antigravity plugin manifest, hooks & MCP config match authoritative CUE contracts & Draft 2020-12 schema
 _pluginSchemaOK: _pluginJSON & upstream.#agy_cli_plugin_schema
 _pluginMatchOK:  _pluginJSON & agy.pluginManifest
 _hooksSchemaOK:  _hooksJSON & agy.#AgyHooksConfig
 _hooksMatchOK:   _hooksJSON & agy.pluginHooks
+_mcpSchemaOK:    _mcpJSON & agy.#AgyMCPConfig
+_mcpMatchOK:     _mcpJSON & agy.pluginMCPConfig
 
 // Verify Weaver V2 definition manifest format & single-dependency rule
 _manifestFormatOK:  _manifest.file_format & "definition_manifest/2.0"
