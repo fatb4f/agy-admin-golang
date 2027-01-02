@@ -6,6 +6,7 @@ import (
 	"fmt"
 	"io"
 	"os"
+	"runtime/debug"
 	"strings"
 
 	agyadmin "github.com/agy-admin/agy-admin-go"
@@ -43,7 +44,7 @@ func run(args []string) int {
 }
 
 func printUsage(w io.Writer) {
-	fmt.Fprint(w, `agy-admin — Contract-first Antigravity governance plugin CLI (CUE v0.18.1)
+	fmt.Fprint(w, `agy-admin — Contract-first Antigravity governance plugin CLI (CUE v0.19.0-edge)
 
 Usage:
   agy-admin hook <pre-invocation|pre-subagent|pre-read|pre-write|pre-command|stop>
@@ -53,7 +54,7 @@ Usage:
       Resolve and print the effective guard policy for a target workspace.
 
   agy-admin policy check [--workspace <dir>]
-      Strictly validate a target workspace's policy overlay against embedded CUE v0.18.1 contracts.
+      Strictly validate a target workspace's policy overlay against embedded CUE v0.19.0-edge contracts.
 
   agy-admin guard <tree|seed|topology|workflow|merge|span> [--input <file>] [--policy <file>] [--redaction=true|false]
       Evaluate embedded CUE basic_workflow/telemetry contract gates fail-closed.
@@ -274,11 +275,21 @@ func runVersion() int {
 	if raw, err := agyadmin.ContractFS.ReadFile("plugin.json"); err == nil {
 		_ = json.Unmarshal(raw, &manifest)
 	}
+	cueModVer := "unknown"
+	if info, ok := debug.ReadBuildInfo(); ok {
+		for _, dep := range info.Deps {
+			if dep.Path == "cuelang.org/go" {
+				cueModVer = dep.Version
+				break
+			}
+		}
+	}
 	return writeJSON(os.Stdout, map[string]any{
-		"plugin":      manifest.Name,
-		"version":     manifest.Version,
-		"cueLanguage": "v0.18.1",
-		"module":      "github.com/agy-admin/agy-admin-go",
+		"plugin":           manifest.Name,
+		"version":          manifest.Version,
+		"cueLanguage":      "v0.19.0",
+		"cueModuleVersion": cueModVer,
+		"module":           "github.com/agy-admin/agy-admin-go",
 	})
 }
 

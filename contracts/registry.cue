@@ -143,7 +143,7 @@ import "strings"
 
 	role: string & !=""
 
-	contractDirs: [...=~"^contracts/(common|agy|basic_workflow(/(conversation|planning|git_worktree|pull_request|ci_checks|telemetry))?)$"]
+	contractDirs: [...=~"^contracts/(common|agy|upstream|brain_workflow|basic_workflow(/(conversation|planning|git_worktree|pull_request|ci_checks|telemetry))?)$"]
 
 	upstreams: [...#UpstreamSource] & [_, ...]
 
@@ -165,7 +165,7 @@ import "strings"
 
 	localRoot?: string
 
-	cueVersion: "v0.18.*"
+	cueVersion: "v0.19.*"
 
 	cueExperiments: [...#CueExperiment]
 
@@ -456,7 +456,7 @@ registry: #StackRegistry & {
 
 					repo: "https://github.com/cue-lang/cue"
 
-					ref: "v0.18.1"
+					ref: "v0.19.0-0.dev.0.20261225232148-95018159ac01"
 
 					format: "manual_capture"
 
@@ -514,7 +514,7 @@ registry: #StackRegistry & {
 
 					modPath: "cuelang.org/go"
 
-					version: "v0.18.1"
+					version: "v0.19.0-0.dev.0.20261225232148-95018159ac01"
 
 					subPackages: [
 
@@ -734,7 +734,7 @@ registry: #StackRegistry & {
 
 					repo: "https://github.com/open-telemetry/semantic-conventions-genai"
 
-					ref: "main"
+					ref: "753c589d59b8e5d3224059f5579ed4d460d3da5d"
 
 					format: "weaver_yaml"
 
@@ -764,9 +764,57 @@ registry: #StackRegistry & {
 
 			role: "Antigravity CLI (agy) headless JSON/NDJSON I/O, settings, keybindings, hooks, MCP config, and plugin validation"
 
-			contractDirs: ["contracts/agy"]
+			contractDirs: ["contracts/agy", "contracts/upstream", "contracts/brain_workflow"]
 
 			upstreams: [
+
+				{
+
+					id: "uv_cli"
+
+					repo: "https://github.com/astral-sh/uv"
+
+					ref: "0.14.0"
+
+					format: "manual_capture"
+
+					url: "https://docs.astral.sh/uv/reference/settings/"
+
+					notes: "uv 0.14.0 Python runner and PEP 723/735 workspace contract; pin only-system to avoid cpython-3.15.3 libedit crash in xonsh 0.25.0"
+
+				},
+
+				{
+
+					id: "just_cli"
+
+					repo: "https://github.com/casey/just"
+
+					ref: "1.59.0"
+
+					format: "manual_capture"
+
+					url: "https://just.systems/man/en/"
+
+					notes: "just 1.59.0 host command runner (--dump --dump-format json, [script], [group], set dotenv-required := true, no tilde in dotenv-path)"
+
+				},
+
+				{
+
+					id: "xonsh_shell"
+
+					repo: "https://github.com/xonsh/xonsh"
+
+					ref: "0.25.0"
+
+					format: "manual_capture"
+
+					url: "https://xon.sh/envvars.html"
+
+					notes: "xonsh 0.25.0 deterministic inline script runtime (--no-rc, $XONSH_SUBPROC_CMD_RAISE_ERROR, XONSH_NO_FG_TAKEOVER=1)"
+
+				},
 
 				{
 

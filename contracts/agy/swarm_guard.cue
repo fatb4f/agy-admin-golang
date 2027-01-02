@@ -1,5 +1,5 @@
 // contracts/agy/swarm_guard.cue
-// Authoritative CUE v0.18.1 guard policy contract for the agy-admin Antigravity plugin.
+// Authoritative CUE v0.19.0 guard policy contract for the agy-admin Antigravity plugin.
 // Replaces cross-repo dotfiles/swarm.cue projection with plugin-embedded defaults
 // unified at runtime against per-workspace overlays (.agents/agy-admin.{cue,json}
 // or .admin/contracts/agy/swarm/profile.cue).

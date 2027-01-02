@@ -14,7 +14,7 @@ Use this skill to inspect, create, or update a target project's local `agy-admin
 
 ## Resolution Precedence
 
-`agy-admin` hooks discover the target project root from `cwd` / `workspacePaths` and load the first matching overlay file, unifying it against the plugin's embedded CUE `v0.18.1` `#WorkspacePolicyOverlay` schema and merging onto `defaultSwarmGuardPolicy`:
+`agy-admin` hooks discover the target project root from `cwd` / `workspacePaths` and load the first matching overlay file, unifying it against the plugin's embedded CUE `v0.19.0` `#WorkspacePolicyOverlay` schema and merging onto `defaultSwarmGuardPolicy`:
 
 1. `<workspace>/.agents/agy-admin.cue` (recommended for CUE-native projects)
 2. `<workspace>/.agents/agy-admin.json` (lightweight JSON alternative)

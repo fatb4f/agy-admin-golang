@@ -5,4 +5,4 @@ stability: development
 description: Custom agy.* telemetry conventions extending GenAI and core OTel conventions.
 dependencies:
   - schema_url: https://opentelemetry.io/schemas/semconv-genai-dev/0.2.0-unreleased
-    registry_path: https://github.com/open-telemetry/semantic-conventions-genai.git@main[model]
+    registry_path: https://github.com/open-telemetry/semantic-conventions-genai.git@753c589d59b8e5d3224059f5579ed4d460d3da5d[model]

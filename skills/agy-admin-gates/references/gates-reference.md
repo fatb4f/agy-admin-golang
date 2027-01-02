@@ -2,7 +2,7 @@
 
 ## Embedded Contract Stack
 
-The `agy-admin` binary embeds the entire CUE `v0.18.1` module via `embed.FS` and evaluates it with native `cuelang.org/go/cue/load` (`load.Config.FS`). The workflow contract stack lives in `contracts/basic_workflow` (`main.cue`), composing 6 schema-delimited sibling fragments (`conversation`, `planning`, `git_worktree`, `pull_request`, `ci_checks`, `telemetry`) alongside `contracts/agy` and Weaver-generated `#WorkflowStage` / `#WorkflowStageSpan` contracts in `cue.mod/gen/otel_semconv/semconv_gen.cue`:
+The `agy-admin` binary embeds the entire CUE `v0.19.0` module via `embed.FS` and evaluates it with native `cuelang.org/go/cue/load` (`load.Config.FS`). The workflow contract stack lives in `contracts/basic_workflow` (`main.cue`), composing 6 schema-delimited sibling fragments (`conversation`, `planning`, `git_worktree`, `pull_request`, `ci_checks`, `telemetry`) alongside `contracts/agy` and Weaver-generated `#WorkflowStage` / `#WorkflowStageSpan` contracts in `cue.mod/gen/otel_semconv/semconv_gen.cue`:
 
 | Gate | Command | CUE Entrypoint | Fail-Closed Guarantees |
 | --- | --- | --- | --- |

@@ -15,7 +15,7 @@ type Guard struct {
 }
 
 // LoadEmbeddedContracts loads embedded CUE packages directly via load.Config.FS
-// (cuelang.org/go v0.18.1). FS and Overlay are mutually exclusive.
+// (cuelang.org/go v0.19.0). FS and Overlay are mutually exclusive.
 func LoadEmbeddedContracts(efs fs.FS, pkgPaths ...string) (*Guard, error) {
 	cfg := &load.Config{
 		Dir:        ".",
