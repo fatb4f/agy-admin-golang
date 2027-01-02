@@ -421,4 +421,79 @@ func TestCLIVersionPolicyGuardAndHookScript(t *testing.T) {
 			t.Fatalf("expected deny from hook script, got %+v", resp)
 		}
 	})
+
+	t.Run("bootstrap_doctor_and_mcp_router_cli", func(t *testing.T) {
+		dir := t.TempDir()
+		envPath := filepath.Join(dir, "bootstrap.env")
+		envContent := strings.Join([]string{
+			"CUE_VERSION=v0.19.0-0.dev.0.20261225232148-95018159ac01",
+			"WEAVER_VERSION=v0.30.0",
+			"UV_PYTHON_PREFERENCE=only-system",
+			"XONSH_NO_FG_TAKEOVER=1",
+			"BRAIN_PUSH_BIN=/usr/bin/true",
+			"KERNEL_CONTRACTS_DIR=" + dir,
+			"LEDGER_STAGE_ROOT=" + filepath.Join(dir, "stage"),
+		}, "\n") + "\n"
+		if err := os.WriteFile(envPath, []byte(envContent), 0o600); err != nil {
+			t.Fatalf("write bootstrap.env: %v", err)
+		}
+		jfPath := filepath.Join(dir, "justfile")
+		jfContent := `set dotenv-load := true
+set dotenv-required := true
+set dotenv-path := "bootstrap.env"
+
+[group("readonly")]
+[script("uv", "run", "--python-preference", "only-system", "--with", "xonsh>=0.25", "xonsh", "--no-rc")]
+ping-ro:
+    print('{"ok": true}')
+`
+		if err := os.WriteFile(jfPath, []byte(jfContent), 0o644); err != nil {
+			t.Fatalf("write justfile: %v", err)
+		}
+
+		bootCmd := exec.Command(bin, "bootstrap", "--check-first", "--env-file", envPath)
+		bootOut, err := bootCmd.Output()
+		if len(bootOut) == 0 {
+			t.Fatalf("expected JSON output from bootstrap --check-first (err=%v)", err)
+		}
+		var bootRes struct {
+			EnvValid bool `json:"envValid"`
+		}
+		if uErr := json.Unmarshal(bootOut, &bootRes); uErr != nil || !bootRes.EnvValid {
+			t.Fatalf("unexpected bootstrap output (err=%v): %s", err, string(bootOut))
+		}
+
+		docCmd := exec.Command(bin, "doctor", "--surface=auto", "--json", "--workspace", dir, "--env-file", envPath, "--justfile", jfPath)
+		docOut, err := docCmd.Output()
+		if len(docOut) == 0 {
+			t.Fatalf("expected JSON output from doctor (err=%v)", err)
+		}
+		var docRes struct {
+			Surface   string `json:"surface"`
+			Justfiles []struct {
+				OK bool `json:"ok"`
+			} `json:"justfiles"`
+		}
+		if uErr := json.Unmarshal(docOut, &docRes); uErr != nil || len(docRes.Justfiles) != 1 || !docRes.Justfiles[0].OK {
+			t.Fatalf("unexpected doctor output (err=%v): %s", err, string(docOut))
+		}
+
+		// Require --just-router flag fail-closed.
+		if err := exec.Command(bin, "mcp", "serve", "--justfile", jfPath).Run(); err == nil {
+			t.Fatalf("expected mcp serve without --just-router to fail closed")
+		}
+
+		mcpCmd := exec.Command(bin, "mcp", "serve", "--just-router", "--justfile", "demo:"+jfPath, "--dotenv-path", envPath)
+		mcpCmd.Stdin = strings.NewReader(
+			`{"jsonrpc":"2.0","id":1,"method":"initialize","params":{}}` + "\n" +
+				`{"jsonrpc":"2.0","id":2,"method":"tools/list"}` + "\n",
+		)
+		mcpOut, err := mcpCmd.Output()
+		if err != nil {
+			t.Fatalf("mcp serve --just-router failed: %v\n%s", err, string(mcpOut))
+		}
+		if !strings.Contains(string(mcpOut), `"demo_ping-ro"`) {
+			t.Fatalf("expected demo_ping-ro tool in MCP output, got: %s", string(mcpOut))
+		}
+	})
 }
