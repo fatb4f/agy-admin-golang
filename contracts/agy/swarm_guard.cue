@@ -22,54 +22,57 @@ import "list"
 }
 
 #SwarmGuardPolicy: #{
-	blockedModels:      [...string & !=""]
-	blockedRoles:       [...string & !=""]
-	maxTurnInvocations: int & >=1 & <=200
-	maxSwarmSteps:      int & >=1 & <=500
-	maxSubagents:       int & >=1 & <=32
-	maxReadLines:       int & >=50 & <=800
-	largeFileBytes:     int & >=4096 & <=1048576
-	timeout:            int & >=3 & <=60
-	disableSubagentMcp: *true | bool
-	dotfilesGuard:      *true | bool
-	enableWorkflowGate: *true | bool
-	gdriveMode:         #GdriveMode | *"unrestricted"
-	blockedCommands:    *[] | [...#CommandRule]
+	blockedModels:         [...string & !=""]
+	blockedRoles:          [...string & !=""]
+	maxTurnInvocations:    int & >=1 & <=200
+	maxSwarmSteps:         int & >=1 & <=500
+	maxSubagents:          int & >=1 & <=32
+	maxReadLines:          int & >=50 & <=800
+	largeFileBytes:        int & >=4096 & <=1048576
+	timeout:               int & >=3 & <=60
+	disableSubagentMcp:    *true | bool
+	dotfilesGuard:         *true | bool
+	enableWorkflowGate:    *true | bool
+	enableRouterInterlock: *false | bool
+	gdriveMode:            #GdriveMode | *"unrestricted"
+	blockedCommands:       *[] | [...#CommandRule]
 }
 
 // Per-workspace policy overlay loaded from <workspace>/.agents/agy-admin.{cue,json}
 // or <workspace>/.admin/contracts/agy/swarm/profile.cue (profile.guardPolicy).
 // Every field is optional; unspecified fields inherit defaultSwarmGuardPolicy.
 #WorkspacePolicyOverlay: #{
-	blockedModels?:      [...string & !=""]
-	blockedRoles?:       [...string & !=""]
-	maxTurnInvocations?: int & >=1 & <=200
-	maxSwarmSteps?:      int & >=1 & <=500
-	maxSubagents?:       int & >=1 & <=32
-	maxReadLines?:       int & >=50 & <=800
-	largeFileBytes?:     int & >=4096 & <=1048576
-	timeout?:            int & >=3 & <=60
-	disableSubagentMcp?: bool
-	dotfilesGuard?:      bool
-	gdriveMode?:         #GdriveMode
-	blockedCommands?:    [...#CommandRule]
-	enableWorkflowGate?: bool
+	blockedModels?:         [...string & !=""]
+	blockedRoles?:          [...string & !=""]
+	maxTurnInvocations?:    int & >=1 & <=200
+	maxSwarmSteps?:         int & >=1 & <=500
+	maxSubagents?:          int & >=1 & <=32
+	maxReadLines?:          int & >=50 & <=800
+	largeFileBytes?:        int & >=4096 & <=1048576
+	timeout?:               int & >=3 & <=60
+	disableSubagentMcp?:    bool
+	dotfilesGuard?:         bool
+	gdriveMode?:            #GdriveMode
+	blockedCommands?:       [...#CommandRule]
+	enableWorkflowGate?:    bool
+	enableRouterInterlock?: bool
 }
 
 defaultSwarmGuardPolicy: #SwarmGuardPolicy & {
-	blockedModels:      ["claude-opus", "claude-sonnet"]
-	blockedRoles:       ["monitor", "poller", "watcher"]
-	maxTurnInvocations: 25
-	maxSwarmSteps:      80
-	maxSubagents:       3
-	maxReadLines:       300
-	largeFileBytes:     32768
-	timeout:            5
-	disableSubagentMcp: true
-	dotfilesGuard:      true
-	enableWorkflowGate: true
-	gdriveMode:         "unrestricted"
-	blockedCommands:    []
+	blockedModels:         ["claude-opus", "claude-sonnet"]
+	blockedRoles:          ["monitor", "poller", "watcher"]
+	maxTurnInvocations:    25
+	maxSwarmSteps:         80
+	maxSubagents:          3
+	maxReadLines:          300
+	largeFileBytes:        32768
+	timeout:               5
+	disableSubagentMcp:    true
+	dotfilesGuard:         true
+	enableWorkflowGate:    true
+	enableRouterInterlock: false
+	gdriveMode:            "unrestricted"
+	blockedCommands:       []
 }
 
 #MergeGuardPolicyFn: func(base: #SwarmGuardPolicy, overlay: #WorkspacePolicyOverlay) -> #SwarmGuardPolicy
@@ -141,6 +144,12 @@ mergeGuardPolicy: #MergeGuardPolicyFn & (func(base: #SwarmGuardPolicy, overlay: 
 		}
 		v: *base.enableWorkflowGate | bool
 	}.v
+	enableRouterInterlock: {
+		try {
+			v: overlay.enableRouterInterlock?
+		}
+		v: *base.enableRouterInterlock | bool
+	}.v
 	gdriveMode: {
 		try {
 			v: overlay.gdriveMode?
@@ -191,3 +200,4 @@ _admitGeminiImplementer: admitGuardWorker({role: "implementer", model: "gemini-4
 _blockMonitorRole:       admitGuardWorker({role: "monitor", model: "gemini-4-neon-medium"}, defaultSwarmGuardPolicy) & false
 _blockOpusModel:         admitGuardWorker({role: "reviewer", model: "claude-opus"}, defaultSwarmGuardPolicy) & false
 _disableWorkflowGate:    mergeGuardPolicy(defaultSwarmGuardPolicy, {enableWorkflowGate: false}) & {enableWorkflowGate: false, dotfilesGuard: true, ...}
+_enableRouterInterlock:  mergeGuardPolicy(defaultSwarmGuardPolicy, {enableRouterInterlock: true}) & {enableRouterInterlock: true, enableWorkflowGate: true, ...}

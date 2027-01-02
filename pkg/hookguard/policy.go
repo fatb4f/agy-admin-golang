@@ -36,11 +36,12 @@ type Policy struct {
 	MaxReadLines       int           `json:"maxReadLines"`
 	LargeFileBytes     int           `json:"largeFileBytes"`
 	Timeout            int           `json:"timeout"`
-	DisableSubagentMcp bool          `json:"disableSubagentMcp"`
-	DotfilesGuard      bool          `json:"dotfilesGuard"`
-	EnableWorkflowGate bool          `json:"enableWorkflowGate"`
-	GdriveMode         string        `json:"gdriveMode"`
-	BlockedCommands    []CommandRule `json:"blockedCommands"`
+	DisableSubagentMcp    bool          `json:"disableSubagentMcp"`
+	DotfilesGuard         bool          `json:"dotfilesGuard"`
+	EnableWorkflowGate    bool          `json:"enableWorkflowGate"`
+	EnableRouterInterlock bool          `json:"enableRouterInterlock"`
+	GdriveMode            string        `json:"gdriveMode"`
+	BlockedCommands       []CommandRule `json:"blockedCommands"`
 }
 
 // ResolvedPolicy captures the effective merged policy alongside provenance metadata.

@@ -1,0 +1,1205 @@
+# Contract-gated Basic Workflow & read-only Brain Workflow recipes served via
+# `agy-admin mcp serve --just-router --justfile workflow:./workflow/justfile`.
+# Strictly conforms to upstream.#WorkflowRouterJustModule (no global set shell).
+set dotenv-load := true
+set dotenv-required := true
+set dotenv-path := "bootstrap.env"
+
+# Stage 5a: Seed or sync the locked integration/main worktree from main HEAD via agy-admin guard seed.
+[group("mutating")]
+[script("uv", "run", "--python-preference", "only-system", "--with", "xonsh>=0.25", "xonsh", "--no-rc")]
+workflow-seed-integration $repo_dir=invocation_directory() $base_ref="refs/heads/main" $worktree_path="" $lock_reason="permanent HEAD@main integration worktree" $parent_issue="" $milestone="" $conversation_id="" $surface="cli" $prompt_digest="" $seed_id="seed-integration-main" $repo_url="" $policy="" $topology_policy="" $out_seed="" $fetch="false" $sync="false" $merge="false" $verify_topology="false" $dry_run="true":
+    $XONSH_SUBPROC_CMD_RAISE_ERROR = True
+    import os, sys
+    WF_DIR = r'{{source_directory()}}'
+    sys.path.insert(0, WF_DIR)
+    import workflow_lib as wf
+
+    wf.require_cmd("git")
+    repo_dir = os.environ["repo_dir"]
+    base_ref = os.environ["base_ref"]
+    worktree_path = os.environ["worktree_path"]
+    lock_reason = os.environ["lock_reason"]
+    parent_issue = os.environ["parent_issue"].strip()
+    milestone = os.environ["milestone"].strip()
+    conversation_id = os.environ["conversation_id"].strip() or os.environ.get("AGY_CONVERSATION_ID", "").strip()
+    surface = os.environ["surface"]
+    prompt_digest = os.environ["prompt_digest"].strip()
+    seed_id = wf.sanitize_seed_id(os.environ["seed_id"])
+    repo_url_override = os.environ["repo_url"].strip()
+    policy_path = os.environ["policy"].strip()
+    topo_policy_path = os.environ["topology_policy"].strip()
+    out_seed_path = os.environ["out_seed"].strip()
+    do_fetch = wf.parse_bool(os.environ["fetch"], "fetch")
+    do_sync = wf.parse_bool(os.environ["sync"], "sync")
+    allow_merge = wf.parse_bool(os.environ["merge"], "merge")
+    verify_topology = wf.parse_bool(os.environ["verify_topology"], "verify_topology")
+    dry_run = wf.parse_bool(os.environ["dry_run"], "dry_run")
+
+    wf.validate_surface(surface)
+    parent_num = wf.validate_positive_int(parent_issue, "parent_issue") if parent_issue else None
+    milestone_num = wf.validate_positive_int(milestone, "milestone") if milestone else None
+    if base_ref not in ("refs/heads/main", "refs/remotes/origin/main"):
+        wf.die(f"integration/main must be seeded from 'refs/heads/main' or 'refs/remotes/origin/main', got '{base_ref}'")
+
+    primary_dir = wf.resolve_primary_worktree(repo_dir)
+    repo_url = wf.detect_repo_url(primary_dir, repo_url_override)
+    repo_name = wf.repo_name_from_url(repo_url)
+
+    if do_fetch:
+        wf.log("fetching origin main...")
+        wf.run_cmd(["git", "-C", primary_dir, "fetch", "origin", "main"])
+
+    base_commit = wf.resolve_ref_oid(primary_dir, base_ref)
+    if not base_commit:
+        wf.die(f"could not resolve base ref '{base_ref}' in '{primary_dir}'")
+
+    if not worktree_path:
+        worktree_path = wf.default_worktree_path(repo_name, "integration/main")
+    worktree_path = worktree_path.rstrip("/")
+
+    if not conversation_id:
+        conversation_id = f"conv-integration-{base_commit[:12]}"
+    if not prompt_digest:
+        prompt_digest = wf.sha256_str(f"integration|{repo_url}|{base_ref}|{base_commit}|{milestone}|{parent_issue}")
+    wf.validate_sha256(prompt_digest, "prompt_digest")
+
+    if parent_issue and lock_reason == "permanent HEAD@main integration worktree":
+        lock_reason = f"permanent HEAD@main integration worktree (parent issue #{parent_issue})"
+
+    pre_tree = wf.build_tree_snapshot_from_commit(primary_dir, repo_url, base_ref, base_commit)
+    seed_json = wf.build_seed_json(
+        seed_id, conversation_id, surface, repo_name, prompt_digest,
+        repo_url, base_ref, base_commit, "integration", "integration/main",
+        worktree_path, True, pre_tree,
+    )
+
+    import json
+    wf.log("evaluating pre-seed contract gate via agy-admin guard seed...")
+    seed_verdict = wf.run_guard_stdin(WF_DIR, "seed", json.dumps(seed_json), policy=policy_path)
+
+    if dry_run:
+        if out_seed_path:
+            wf.write_json_file(out_seed_path, seed_json)
+        wf.emit_json({
+            "action": "dry-run",
+            "repository": repo_url,
+            "seedId": seed_id,
+            "baseRef": base_ref,
+            "baseCommit": base_commit,
+            "targetBranch": "integration/main",
+            "worktreePath": worktree_path,
+            "locked": True,
+            "parentIssue": parent_num,
+            "milestone": milestone_num,
+            "seedVerdict": seed_verdict,
+        })
+        sys.exit(0)
+
+    existing_path = ""
+    existing_locked = False
+    for wt in wf.list_worktrees(primary_dir):
+        if wt["branch"] == "integration/main":
+            existing_path = wt["path"]
+            existing_locked = wt["locked"]
+            break
+
+    action = "seeded"
+    if existing_path:
+        if not do_sync:
+            wf.die(f"integration/main worktree already exists at '{existing_path}' (pass sync=true to sync with {base_ref})")
+        worktree_path = existing_path
+        if not wf.worktree_is_clean(worktree_path):
+            wf.die(f"existing integration/main worktree '{worktree_path}' is dirty; clean it before sync=true")
+        if not existing_locked:
+            wf.log("locking existing integration/main worktree...")
+            wf.run_cmd(["git", "-C", primary_dir, "worktree", "lock", "--reason", lock_reason, worktree_path])
+        if wf.is_ancestor(worktree_path, base_commit, "HEAD"):
+            wf.log(f"integration/main already contains {base_commit}; no sync merge needed")
+            action = "synced-noop"
+        elif wf.run_cmd(["git", "-C", worktree_path, "merge", "--ff-only", base_commit], check=False).returncode == 0:
+            wf.log(f"fast-forwarded integration/main to {base_commit}")
+            action = "synced-ff"
+        elif allow_merge:
+            wf.run_cmd([
+                "git", "-C", worktree_path, "merge", "--no-ff", "--no-edit",
+                "-m", f"Sync integration/main with {base_ref} ({base_commit[:7]})", base_commit,
+            ])
+            action = "synced-merge"
+        else:
+            wf.die(f"integration/main has diverged from {base_ref} ({base_commit}); pass merge=true with sync=true to record a --no-ff sync commit")
+    else:
+        if os.path.exists(worktree_path):
+            wf.die(f"target worktree path already exists: {worktree_path}")
+        os.makedirs(os.path.dirname(worktree_path), exist_ok=True)
+        if wf.ref_exists(primary_dir, "refs/heads/integration/main"):
+            wf.log(f"attaching existing integration/main branch at '{worktree_path}'...")
+            wf.run_cmd(["git", "-C", primary_dir, "worktree", "add", worktree_path, "integration/main"])
+            if not wf.is_ancestor(worktree_path, base_commit, "HEAD"):
+                if wf.run_cmd(["git", "-C", worktree_path, "merge", "--ff-only", base_commit], check=False).returncode == 0:
+                    pass
+                elif allow_merge:
+                    wf.run_cmd([
+                        "git", "-C", worktree_path, "merge", "--no-ff", "--no-edit",
+                        "-m", f"Sync integration/main with {base_ref} ({base_commit[:7]})", base_commit,
+                    ])
+                else:
+                    wf.run_cmd(["git", "-C", primary_dir, "worktree", "remove", worktree_path], check=False)
+                    wf.die(f"existing branch integration/main does not contain {base_commit}; pass merge=true or fast-forward integration/main first")
+        else:
+            wf.log(f"creating integration/main worktree at '{worktree_path}' from {base_ref} ({base_commit})...")
+            wf.run_cmd(["git", "-C", primary_dir, "worktree", "add", "-b", "integration/main", worktree_path, base_commit])
+        wf.log("locking integration/main worktree...")
+        wf.run_cmd(["git", "-C", primary_dir, "worktree", "lock", "--reason", lock_reason, worktree_path])
+
+    if not wf.worktree_is_clean(worktree_path):
+        wf.die(f"post-seed check failed: integration/main worktree '{worktree_path}' is not clean")
+
+    head_commit = wf.run_cmd(["git", "-C", worktree_path, "rev-parse", "HEAD"]).stdout.strip()
+    head_tree_verdict = None
+    if head_commit == base_commit:
+        post_tree = wf.build_tree_snapshot_from_worktree(worktree_path, repo_url, base_ref, base_commit)
+    else:
+        post_tree = pre_tree
+
+    post_seed_json = wf.build_seed_json(
+        seed_id, conversation_id, surface, repo_name, prompt_digest,
+        repo_url, base_ref, base_commit, "integration", "integration/main",
+        worktree_path, True, post_tree,
+    )
+    wf.log("verifying integration/main seed admission via agy-admin guard seed...")
+    post_seed_verdict = wf.run_guard_stdin(WF_DIR, "seed", json.dumps(post_seed_json), policy=policy_path)
+
+    if head_commit != base_commit:
+        head_tree = wf.build_tree_snapshot_from_worktree(worktree_path, repo_url, "refs/heads/integration/main", head_commit)
+        wf.log(f"verifying live integration/main HEAD ({head_commit}) via agy-admin guard tree...")
+        head_tree_verdict = wf.run_guard_stdin(WF_DIR, "tree", json.dumps(head_tree), policy=policy_path)
+
+    if out_seed_path:
+        wf.write_json_file(out_seed_path, post_seed_json)
+
+    topology_verdict = None
+    if verify_topology:
+        wf.log("verifying live worktree topology via agy-admin guard topology...")
+        topo = wf.build_topology_snapshot(primary_dir, repo_url, "integration/main")
+        topology_verdict = wf.run_guard_stdin(WF_DIR, "topology", json.dumps(topo), policy=topo_policy_path)
+
+    wf.emit_json({
+        "action": action,
+        "repository": repo_url,
+        "seedId": seed_id,
+        "baseRef": base_ref,
+        "baseCommit": base_commit,
+        "headCommit": head_commit,
+        "targetBranch": "integration/main",
+        "worktreePath": worktree_path,
+        "locked": True,
+        "parentIssue": parent_num,
+        "milestone": milestone_num,
+        "seedVerdict": post_seed_verdict,
+        "headTreeVerdict": head_tree_verdict,
+        "topologyVerdict": topology_verdict,
+    })
+
+# Stage 5b: Create an unlocked worker worktree from integration/main HEAD for a milestone sub-issue.
+[group("mutating")]
+[script("uv", "run", "--python-preference", "only-system", "--with", "xonsh>=0.25", "xonsh", "--no-rc")]
+workflow-create-worker $repo_dir=invocation_directory() $branch="" $sub_issue="" $parent_issue="" $role="" $base_ref="refs/heads/integration/main" $worktree_path="" $conversation_id="" $surface="cli" $prompt_digest="" $seed_id="" $repo_url="" $policy="" $topology_policy="" $out_seed="" $fetch="false" $reuse_branch="false" $verify_topology="false" $dry_run="true":
+    $XONSH_SUBPROC_CMD_RAISE_ERROR = True
+    import json, os, sys
+    WF_DIR = r'{{source_directory()}}'
+    sys.path.insert(0, WF_DIR)
+    import workflow_lib as wf
+
+    wf.require_cmd("git")
+    repo_dir = os.environ["repo_dir"]
+    branch = os.environ["branch"].strip()
+    sub_issue = os.environ["sub_issue"].strip()
+    parent_issue = os.environ["parent_issue"].strip()
+    role = os.environ["role"].strip()
+    base_ref = os.environ["base_ref"].strip()
+    worktree_path = os.environ["worktree_path"].strip()
+    conversation_id = os.environ["conversation_id"].strip() or os.environ.get("AGY_CONVERSATION_ID", "").strip()
+    surface = os.environ["surface"].strip()
+    prompt_digest = os.environ["prompt_digest"].strip()
+    seed_id = os.environ["seed_id"].strip()
+    repo_url_override = os.environ["repo_url"].strip()
+    policy_path = os.environ["policy"].strip()
+    topo_policy_path = os.environ["topology_policy"].strip()
+    out_seed_path = os.environ["out_seed"].strip()
+    do_fetch = wf.parse_bool(os.environ["fetch"], "fetch")
+    reuse_branch = wf.parse_bool(os.environ["reuse_branch"], "reuse_branch")
+    verify_topology = wf.parse_bool(os.environ["verify_topology"], "verify_topology")
+    dry_run = wf.parse_bool(os.environ["dry_run"], "dry_run")
+
+    if not branch:
+        wf.die("branch is required")
+    if not sub_issue:
+        wf.die("sub_issue is required")
+
+    wf.validate_worker_branch(branch)
+    sub_num = wf.validate_positive_int(sub_issue, "sub_issue")
+    wf.validate_surface(surface)
+
+    parent_num = None
+    if parent_issue:
+        parent_num = wf.validate_positive_int(parent_issue, "parent_issue")
+        if parent_num == sub_num:
+            wf.die(f"sub_issue (#{sub_num}) must differ from parent_issue (#{parent_num})")
+
+    if not role:
+        role = "test" if branch.startswith("test/") else "feature"
+    if role not in ("feature", "test"):
+        wf.die(f"worker role must be 'feature' or 'test', got '{role}'")
+
+    if base_ref not in ("refs/heads/integration/main", "refs/remotes/origin/integration/main"):
+        wf.die(f"worker worktree must be created from 'refs/heads/integration/main' or 'refs/remotes/origin/integration/main', got '{base_ref}'")
+
+    primary_dir = wf.resolve_primary_worktree(repo_dir)
+    repo_url = wf.detect_repo_url(primary_dir, repo_url_override)
+    repo_name = wf.repo_name_from_url(repo_url)
+
+    if do_fetch:
+        wf.log("fetching origin integration/main...")
+        wf.run_cmd(["git", "-C", primary_dir, "fetch", "origin", "integration/main"])
+
+    base_commit = wf.resolve_ref_oid(primary_dir, base_ref)
+    if not base_commit:
+        wf.die(f"could not resolve base ref '{base_ref}' in '{primary_dir}' (seed integration/main first)")
+
+    if not worktree_path:
+        worktree_path = wf.default_worktree_path(repo_name, branch)
+    worktree_path = worktree_path.rstrip("/")
+
+    seed_id = wf.sanitize_seed_id(seed_id or f"seed-issue-{sub_issue}")
+    if not conversation_id:
+        conversation_id = f"conv-issue-{sub_issue}-{base_commit[:8]}"
+    if not prompt_digest:
+        prompt_digest = wf.sha256_str(f"worker|{repo_url}|{base_ref}|{base_commit}|{branch}|{sub_issue}|{parent_issue}")
+    wf.validate_sha256(prompt_digest, "prompt_digest")
+
+    pre_tree = wf.build_tree_snapshot_from_commit(primary_dir, repo_url, base_ref, base_commit)
+    seed_json = wf.build_seed_json(
+        seed_id, conversation_id, surface, repo_name, prompt_digest,
+        repo_url, base_ref, base_commit, role, branch,
+        worktree_path, False, pre_tree,
+    )
+
+    wf.log("evaluating pre-seed contract gate via agy-admin guard seed...")
+    seed_verdict = wf.run_guard_stdin(WF_DIR, "seed", json.dumps(seed_json), policy=policy_path)
+
+    if dry_run:
+        if out_seed_path:
+            wf.write_json_file(out_seed_path, seed_json)
+        wf.emit_json({
+            "action": "dry-run",
+            "repository": repo_url,
+            "seedId": seed_id,
+            "role": role,
+            "baseRef": base_ref,
+            "baseCommit": base_commit,
+            "targetBranch": branch,
+            "worktreePath": worktree_path,
+            "locked": False,
+            "subIssue": sub_num,
+            "parentIssue": parent_num,
+            "seedVerdict": seed_verdict,
+        })
+        sys.exit(0)
+
+    has_locked_int = False
+    for wt in wf.list_worktrees(primary_dir):
+        if wt["branch"] == "integration/main" and wt["locked"]:
+            has_locked_int = True
+            break
+    if not has_locked_int:
+        wf.die("missing locked integration/main worktree; run workflow-seed-integration first")
+
+    if os.path.exists(worktree_path):
+        wf.die(f"target worker worktree path already exists: {worktree_path}")
+    os.makedirs(os.path.dirname(worktree_path), exist_ok=True)
+
+    if wf.ref_exists(primary_dir, f"refs/heads/{branch}"):
+        if not reuse_branch:
+            wf.die(f"branch '{branch}' already exists (pass reuse_branch=true to attach an existing unattached branch)")
+        wf.log(f"attaching existing worker branch '{branch}' at '{worktree_path}'...")
+        wf.run_cmd(["git", "-C", primary_dir, "worktree", "add", worktree_path, branch])
+    else:
+        wf.log(f"creating unlocked worker worktree '{worktree_path}' on '{branch}' from {base_ref} ({base_commit})...")
+        wf.run_cmd(["git", "-C", primary_dir, "worktree", "add", "-b", branch, worktree_path, base_commit])
+
+    if not wf.worktree_is_clean(worktree_path):
+        wf.die(f"post-create check failed: worker worktree '{worktree_path}' is not clean")
+
+    head_commit = wf.run_cmd(["git", "-C", worktree_path, "rev-parse", "HEAD"]).stdout.strip()
+    head_tree_verdict = None
+    if head_commit == base_commit:
+        post_tree = wf.build_tree_snapshot_from_worktree(worktree_path, repo_url, base_ref, base_commit)
+    else:
+        post_tree = pre_tree
+
+    post_seed_json = wf.build_seed_json(
+        seed_id, conversation_id, surface, repo_name, prompt_digest,
+        repo_url, base_ref, base_commit, role, branch,
+        worktree_path, False, post_tree,
+    )
+    wf.log("verifying worker seed admission via agy-admin guard seed...")
+    post_seed_verdict = wf.run_guard_stdin(WF_DIR, "seed", json.dumps(post_seed_json), policy=policy_path)
+
+    if head_commit != base_commit:
+        head_tree = wf.build_tree_snapshot_from_worktree(worktree_path, repo_url, f"refs/heads/{branch}", head_commit)
+        wf.log(f"verifying live worker branch HEAD ({head_commit}) via agy-admin guard tree...")
+        head_tree_verdict = wf.run_guard_stdin(WF_DIR, "tree", json.dumps(head_tree), policy=policy_path)
+
+    if out_seed_path:
+        wf.write_json_file(out_seed_path, post_seed_json)
+
+    topology_verdict = None
+    if verify_topology:
+        wf.log("verifying live worktree topology via agy-admin guard topology...")
+        topo = wf.build_topology_snapshot(primary_dir, repo_url, "integration/main")
+        topology_verdict = wf.run_guard_stdin(WF_DIR, "topology", json.dumps(topo), policy=topo_policy_path)
+
+    wf.emit_json({
+        "action": "created",
+        "repository": repo_url,
+        "seedId": seed_id,
+        "role": role,
+        "baseRef": base_ref,
+        "baseCommit": base_commit,
+        "headCommit": head_commit,
+        "targetBranch": branch,
+        "worktreePath": worktree_path,
+        "locked": False,
+        "subIssue": sub_num,
+        "parentIssue": parent_num,
+        "seedVerdict": post_seed_verdict,
+        "headTreeVerdict": head_tree_verdict,
+        "topologyVerdict": topology_verdict,
+    })
+
+# Stage 5c: Atomically stage and commit explicit paths inside an unlocked worker worktree.
+[group("mutating")]
+[script("uv", "run", "--python-preference", "only-system", "--with", "xonsh>=0.25", "xonsh", "--no-rc")]
+workflow-commit $repo_dir=invocation_directory() $message="" $paths_json="[]" $dry_run="true":
+    $XONSH_SUBPROC_CMD_RAISE_ERROR = True
+    import os, sys
+    WF_DIR = r'{{source_directory()}}'
+    sys.path.insert(0, WF_DIR)
+    import workflow_lib as wf
+
+    wf.require_cmd("git")
+    repo_dir = os.environ["repo_dir"]
+    message = os.environ["message"].strip()
+    paths_json = os.environ["paths_json"]
+    dry_run = wf.parse_bool(os.environ.get("dry_run", "true"), "dry_run")
+
+    if not message:
+        wf.die("message is required")
+    paths = wf.validate_explicit_rel_paths(paths_json)
+
+    wt = wf.find_worktree_for_path(repo_dir)
+    wt_root = wt["path"]
+    branch = wt["branch"]
+
+    if branch == "HEAD":
+        wf.die(f"refusing to commit on detached HEAD in '{wt_root}'")
+    if branch in ("main", "master") or branch == "integration/main" or branch.startswith("integration/"):
+        wf.die(f"refusing to commit directly on protected branch '{branch}' in '{wt_root}'")
+    if not wf.WORKER_BRANCH_RE.match(branch):
+        wf.die(f"refusing to commit on non-contracted branch '{branch}' in '{wt_root}' (expected feat/*, fix/*, or test/*)")
+    if wt["locked"]:
+        wf.die(f"refusing to commit in locked worker worktree '{wt_root}'")
+    if not wf.is_contracted_worktree_root(wt_root):
+        wf.die(f"refusing to commit in worktree '{wt_root}' outside '~/src/worktrees/*'")
+
+    if dry_run:
+        wf.emit_json({
+            "action": "dry-run",
+            "worktreePath": wt_root,
+            "branch": branch,
+            "message": message,
+            "paths": paths,
+        })
+        sys.exit(0)
+
+    wf.run_cmd(["git", "-C", wt_root, "add", "--", *paths])
+    wf.run_cmd(["git", "-C", wt_root, "commit", "--only", "-m", message, "--", *paths])
+    commit_oid = wf.run_cmd(["git", "-C", wt_root, "rev-parse", "HEAD"]).stdout.strip()
+
+    wf.emit_json({
+        "action": "committed",
+        "worktreePath": wt_root,
+        "branch": branch,
+        "commitOID": commit_oid,
+        "message": message,
+        "paths": paths,
+    })
+
+# Stage 5d: Contract-gated non-force push for worker or integration branches.
+[group("mutating")]
+[script("uv", "run", "--python-preference", "only-system", "--with", "xonsh>=0.25", "xonsh", "--no-rc")]
+workflow-push $repo_dir=invocation_directory() $remote="origin" $branch="" $set_upstream="true" $dry_run="true":
+    $XONSH_SUBPROC_CMD_RAISE_ERROR = True
+    import os, sys
+    WF_DIR = r'{{source_directory()}}'
+    sys.path.insert(0, WF_DIR)
+    import workflow_lib as wf
+
+    wf.require_cmd("git")
+    repo_dir = os.environ["repo_dir"]
+    remote = os.environ["remote"].strip() or "origin"
+    branch = os.environ["branch"].strip()
+    set_upstream = wf.parse_bool(os.environ["set_upstream"], "set_upstream")
+    dry_run = wf.parse_bool(os.environ["dry_run"], "dry_run")
+
+    wt = wf.find_worktree_for_path(repo_dir)
+    wt_root = wt["path"]
+    current_branch = wt["branch"]
+    if not branch:
+        branch = current_branch
+
+    if branch == "HEAD":
+        wf.die(f"refusing to push detached HEAD in '{wt_root}'")
+    if branch in ("main", "master"):
+        wf.die(f"refusing direct push to protected branch '{branch}'")
+    wf.validate_worktree_branch(branch)
+
+    is_integration = branch == "integration/main" or branch.startswith("integration/")
+    if not is_integration:
+        if wt["locked"]:
+            wf.die(f"refusing to push from locked worker worktree '{wt_root}'")
+    if not wf.is_contracted_worktree_root(wt_root):
+        wf.die(f"refusing to push from worktree '{wt_root}' outside '~/src/worktrees/*'")
+
+    head_commit = wf.resolve_ref_oid(wt_root, f"refs/heads/{branch}")
+    if not head_commit:
+        wf.die(f"local branch 'refs/heads/{branch}' not found in '{wt_root}'")
+
+    cmd = ["git", "-C", wt_root, "push"]
+    if set_upstream:
+        cmd.append("-u")
+    cmd.extend([remote, branch])
+
+    if dry_run:
+        wf.emit_json({
+            "action": "dry-run",
+            "worktreePath": wt_root,
+            "remote": remote,
+            "branch": branch,
+            "headCommit": head_commit,
+            "setUpstream": set_upstream,
+            "command": cmd,
+        })
+        sys.exit(0)
+
+    wf.log(f"pushing '{branch}' to '{remote}'...")
+    wf.run_cmd(cmd)
+    wf.emit_json({
+        "action": "pushed",
+        "worktreePath": wt_root,
+        "remote": remote,
+        "branch": branch,
+        "headCommit": head_commit,
+        "setUpstream": set_upstream,
+        "command": cmd,
+    })
+
+# Stage 6a: Open a contract-compliant worker PR (-> integration/main) or integration PR (integration/main -> main).
+[group("mutating")]
+[script("uv", "run", "--python-preference", "only-system", "--with", "xonsh>=0.25", "xonsh", "--no-rc")]
+workflow-open-pr $repo_dir=invocation_directory() $mode="" $head_branch="" $base_branch="" $title="" $body="" $body_file="" $sub_issue="" $parent_issue="" $milestone="" $draft="" $push="false" $allow_empty_diff="false" $repo_url="" $workflow_input="" $dry_run="true":
+    $XONSH_SUBPROC_CMD_RAISE_ERROR = True
+    import os, sys
+    from pathlib import Path
+    WF_DIR = r'{{source_directory()}}'
+    sys.path.insert(0, WF_DIR)
+    import workflow_lib as wf
+
+    wf.require_cmd("git")
+    repo_dir = os.environ["repo_dir"]
+    mode = os.environ["mode"].strip()
+    head_branch = os.environ["head_branch"].strip()
+    base_branch = os.environ["base_branch"].strip()
+    title = os.environ["title"].strip()
+    body = os.environ["body"]
+    body_file = os.environ["body_file"].strip()
+    sub_issue = os.environ["sub_issue"].strip()
+    parent_issue = os.environ["parent_issue"].strip()
+    milestone = os.environ["milestone"].strip()
+    draft_raw = os.environ["draft"].strip()
+    do_push = wf.parse_bool(os.environ["push"], "push")
+    allow_empty_diff = wf.parse_bool(os.environ["allow_empty_diff"], "allow_empty_diff")
+    repo_url_override = os.environ["repo_url"].strip()
+    workflow_input = os.environ["workflow_input"].strip()
+    dry_run = wf.parse_bool(os.environ["dry_run"], "dry_run")
+
+    if not title:
+        wf.die("title is required")
+    if body and body_file:
+        wf.die("specify at most one of body or body_file")
+    if body_file:
+        if not os.path.isfile(body_file):
+            wf.die(f"body_file not found: {body_file}")
+        body = Path(body_file).read_text(encoding="utf-8")
+
+    wt_root = wf.resolve_repo_root(repo_dir)
+    primary_dir = wf.resolve_primary_worktree(wt_root)
+    repo_url = wf.detect_repo_url(primary_dir, repo_url_override)
+    repo_slug = wf.repo_slug_from_url(repo_url)
+
+    if not head_branch:
+        proc = wf.run_cmd(["git", "-C", wt_root, "symbolic-ref", "--quiet", "--short", "HEAD"], check=False)
+        head_branch = proc.stdout.strip()
+        if not head_branch:
+            wf.die(f"detached HEAD in '{wt_root}'; pass head_branch explicitly")
+
+    if not mode:
+        mode = "integration" if head_branch == "integration/main" else "worker"
+    if mode not in ("worker", "integration"):
+        wf.die(f"mode must be 'worker' or 'integration', got '{mode}'")
+
+    sub_num = wf.validate_positive_int(sub_issue, "sub_issue") if sub_issue else None
+    parent_num = wf.validate_positive_int(parent_issue, "parent_issue") if parent_issue else None
+
+    if mode == "worker":
+        wf.validate_worker_branch(head_branch)
+        expected_base = "integration/main"
+        if base_branch and base_branch != expected_base:
+            wf.die(f"worker PR must target 'integration/main', got '{base_branch}'")
+        base_branch = expected_base
+        if sub_num is None:
+            wf.die("worker PR requires sub_issue")
+        if parent_num is not None and sub_num == parent_num:
+            wf.die(f"worker PR sub_issue (#{sub_num}) must differ from parent_issue (#{parent_num})")
+        if parent_num is not None and wf.body_closes_issue(body, parent_num):
+            wf.die(f"worker PR must not close parent issue #{parent_num} directly; parent issue is represented by integration/main")
+        closing_num = sub_num
+        is_draft = wf.parse_bool(draft_raw, "draft") if draft_raw else False
+    else:
+        if head_branch != "integration/main":
+            wf.die(f"integration PR must originate from branch 'integration/main', got '{head_branch}'")
+        expected_base = "main"
+        if base_branch and base_branch != expected_base:
+            wf.die(f"integration PR must target 'main', got '{base_branch}'")
+        base_branch = expected_base
+        if parent_num is None:
+            wf.die("integration PR requires parent_issue")
+        if sub_num is not None:
+            wf.die(f"integration PR represents parent issue #{parent_num} and must not set sub_issue")
+        int_locked = False
+        for wt in wf.list_worktrees(primary_dir):
+            if wt["branch"] == "integration/main" and wt["locked"]:
+                int_locked = True
+                break
+        if not int_locked:
+            wf.die("integration/main worktree must exist and be locked before opening an integration PR")
+        closing_num = parent_num
+        is_draft = wf.parse_bool(draft_raw, "draft") if draft_raw else True
+
+    if not wf.body_closes_issue(body, closing_num):
+        if body:
+            body = f"{body}\n\nCloses #{closing_num}"
+        else:
+            body = f"Closes #{closing_num}"
+
+    if mode == "worker" and parent_num is not None and wf.body_closes_issue(body, parent_num):
+        wf.die(f"worker PR must not close parent issue #{parent_num} directly; parent issue is represented by integration/main")
+
+    head_commit = wf.resolve_ref_oid(primary_dir, f"refs/heads/{head_branch}")
+    if not head_commit:
+        wf.die(f"local branch 'refs/heads/{head_branch}' not found")
+
+    base_ref = f"refs/heads/{base_branch}"
+    base_commit = wf.resolve_ref_oid(primary_dir, base_ref)
+    if not base_commit:
+        base_ref = f"refs/remotes/origin/{base_branch}"
+        base_commit = wf.resolve_ref_oid(primary_dir, base_ref)
+    if not base_commit:
+        wf.die(f"base branch '{base_branch}' could not be resolved locally or on origin")
+
+    ahead_count = int(wf.run_cmd(["git", "-C", primary_dir, "rev-list", "--count", f"{base_commit}..{head_commit}"]).stdout.strip())
+    if ahead_count == 0 and not allow_empty_diff:
+        wf.die(f"branch '{head_branch}' ({head_commit}) has 0 commits ahead of '{base_branch}' ({base_commit})")
+
+    workflow_verdict = None
+    if workflow_input:
+        wf.log("evaluating basic workflow envelope via agy-admin guard workflow...")
+        workflow_verdict = wf.run_guard_file(WF_DIR, "workflow", workflow_input)
+
+    milestone_arg = milestone
+    if not dry_run:
+        wf.require_cmd("gh")
+        if milestone_arg and wf.POSITIVE_INT_RE.match(milestone_arg):
+            proc = wf.run_cmd(["gh", "api", f"repos/{repo_slug}/milestones/{milestone_arg}", "--jq", ".title"])
+            milestone_arg = proc.stdout.strip()
+            if not milestone_arg:
+                wf.die(f"failed to resolve milestone #{milestone} in {repo_slug}")
+
+    gh_args = [
+        "pr", "create",
+        "--repo", repo_slug,
+        "--base", base_branch,
+        "--head", head_branch,
+        "--title", title,
+        "--body", body,
+    ]
+    if is_draft:
+        gh_args.append("--draft")
+    if milestone_arg:
+        gh_args.extend(["--milestone", milestone_arg])
+
+    if dry_run:
+        wf.emit_json({
+            "action": "dry-run",
+            "mode": mode,
+            "repository": repo_slug,
+            "head": head_branch,
+            "base": base_branch,
+            "headCommit": head_commit,
+            "baseCommit": base_commit,
+            "aheadCommits": ahead_count,
+            "draft": is_draft,
+            "closingIssueNumbers": [closing_num],
+            "milestone": milestone or None,
+            "createRequest": {
+                "title": title,
+                "head": head_branch,
+                "base": base_branch,
+                "body": body,
+                "draft": is_draft,
+            },
+            "command": ["gh", *gh_args],
+            "workflowVerdict": workflow_verdict,
+        })
+        sys.exit(0)
+
+    if do_push:
+        wf.log(f"pushing '{head_branch}' to origin...")
+        wf.run_cmd(["git", "-C", wt_root, "push", "-u", "origin", head_branch])
+
+    wf.log(f"opening {mode} PR ({head_branch} -> {base_branch}) via gh pr create...")
+    pr_url = wf.run_cmd(["gh", *gh_args]).stdout.strip().splitlines()[-1].strip()
+    wf.emit_json({
+        "action": "created",
+        "mode": mode,
+        "repository": repo_slug,
+        "head": head_branch,
+        "base": base_branch,
+        "headCommit": head_commit,
+        "baseCommit": base_commit,
+        "title": title,
+        "draft": is_draft,
+        "closingIssueNumbers": [closing_num],
+        "url": pr_url,
+        "workflowVerdict": workflow_verdict,
+    })
+
+# Stage 6b: Gate and merge a pull request via agy-admin guard merge or live gh pr view checks.
+[group("mutating")]
+[script("uv", "run", "--python-preference", "only-system", "--with", "xonsh>=0.25", "xonsh", "--no-rc")]
+workflow-merge-pr $repo_dir=invocation_directory() $pr="" $method="merge" $delete_branch="true" $evidence_input="" $policy="" $repo_url="" $dry_run="true":
+    $XONSH_SUBPROC_CMD_RAISE_ERROR = True
+    import json, os, sys
+    WF_DIR = r'{{source_directory()}}'
+    sys.path.insert(0, WF_DIR)
+    import workflow_lib as wf
+
+    wf.require_cmd("git")
+    repo_dir = os.environ["repo_dir"]
+    pr_raw = os.environ["pr"].strip()
+    method = os.environ["method"].strip()
+    delete_branch = wf.parse_bool(os.environ["delete_branch"], "delete_branch")
+    evidence_input = os.environ["evidence_input"].strip()
+    policy_path = os.environ["policy"].strip()
+    repo_url_override = os.environ["repo_url"].strip()
+    dry_run = wf.parse_bool(os.environ["dry_run"], "dry_run")
+
+    if not pr_raw:
+        wf.die("pr is required")
+    pr_num = wf.validate_positive_int(pr_raw, "pr")
+    if method not in ("merge", "squash", "rebase"):
+        wf.die(f"method must be 'merge', 'squash', or 'rebase', got '{method}'")
+
+    primary_dir = wf.resolve_primary_worktree(repo_dir)
+    repo_url = wf.detect_repo_url(primary_dir, repo_url_override)
+    repo_slug = wf.repo_slug_from_url(repo_url)
+
+    merge_verdict = None
+    if evidence_input:
+        wf.log("evaluating merge readiness via agy-admin guard merge...")
+        merge_verdict = wf.run_guard_file(WF_DIR, "merge", evidence_input, policy=policy_path)
+        if not merge_verdict.get("eligible") or merge_verdict.get("decision") != "ALLOW_MERGE":
+            wf.emit_json({
+                "action": "blocked",
+                "repository": repo_slug,
+                "pr": pr_num,
+                "method": method,
+                "deleteBranch": delete_branch,
+                "mergeVerdict": merge_verdict,
+                "command": [],
+            })
+            wf.die(f"merge gate blocked PR #{pr_num}: decision={merge_verdict.get('decision')}")
+
+    merge_cmd = ["gh", "pr", "merge", str(pr_num), "--repo", repo_slug, f"--{method}"]
+    if delete_branch:
+        merge_cmd.append("--delete-branch")
+
+    if dry_run:
+        wf.emit_json({
+            "action": "dry-run",
+            "repository": repo_slug,
+            "pr": pr_num,
+            "method": method,
+            "deleteBranch": delete_branch,
+            "mergeVerdict": merge_verdict,
+            "command": merge_cmd,
+        })
+        sys.exit(0)
+
+    wf.require_cmd("gh")
+    if not evidence_input:
+        wf.log(f"inspecting live PR #{pr_num} via gh pr view...")
+        view_proc = wf.run_cmd([
+            "gh", "pr", "view", str(pr_num),
+            "--repo", repo_slug,
+            "--json", "number,state,isDraft,headRefName,baseRefName,mergeable,mergeStateStatus,statusCheckRollup",
+        ])
+        pr_info = json.loads(view_proc.stdout)
+        if pr_info.get("state") != "OPEN":
+            wf.die(f"PR #{pr_num} must be OPEN, got '{pr_info.get('state')}'")
+        if pr_info.get("isDraft"):
+            wf.die(f"PR #{pr_num} is a draft; mark ready before merging")
+        head_ref = pr_info.get("headRefName", "")
+        base_ref = pr_info.get("baseRefName", "")
+        if base_ref not in ("main", "integration/main"):
+            wf.die(f"PR #{pr_num} targets non-contracted base branch '{base_ref}' (expected 'main' or 'integration/main')")
+        if base_ref == "main" and head_ref != "integration/main":
+            wf.die(f"worker PR '{head_ref}' cannot merge directly into 'main'; merge into 'integration/main' first")
+        if pr_info.get("mergeable") == "CONFLICTING":
+            wf.die(f"PR #{pr_num} has merge conflicts")
+        rollup = pr_info.get("statusCheckRollup") or []
+        failing = []
+        for check in rollup:
+            status = (check.get("status") or "").upper()
+            conclusion = (check.get("conclusion") or "").upper()
+            state = (check.get("state") or "").upper()
+            name = check.get("name") or check.get("context") or "unknown"
+            if state:
+                if state != "SUCCESS":
+                    failing.append(f"{name}={state}")
+            elif status != "COMPLETED" or conclusion not in ("SUCCESS", "SKIPPED", "NEUTRAL"):
+                failing.append(f"{name}={status}/{conclusion}")
+        if failing:
+            wf.die(f"PR #{pr_num} has non-passing checks: {', '.join(failing)}")
+        merge_verdict = {
+            "eligible": True,
+            "decision": "ALLOW_MERGE",
+            "source": "gh_pr_view",
+            "headRefName": head_ref,
+            "baseRefName": base_ref,
+        }
+
+    wf.log(f"merging PR #{pr_num} ({method}) via gh pr merge...")
+    wf.run_cmd(merge_cmd)
+    wf.emit_json({
+        "action": "merged",
+        "repository": repo_slug,
+        "pr": pr_num,
+        "method": method,
+        "deleteBranch": delete_branch,
+        "mergeVerdict": merge_verdict,
+        "command": merge_cmd,
+    })
+
+# Stage 7: Remove/prune merged worker worktrees, delete merged local branches, and verify topology/workflow.
+[group("mutating")]
+[script("uv", "run", "--python-preference", "only-system", "--with", "xonsh>=0.25", "xonsh", "--no-rc")]
+workflow-cleanup-worktree $repo_dir=invocation_directory() $worktree="" $branch="" $all_merged="false" $integration_branch="integration/main" $sync_integration="false" $include_at_head="false" $keep_branch="false" $allow_unmerged="false" $force_dirty="false" $repo_url="" $policy="" $workflow_input="" $dry_run="true":
+    $XONSH_SUBPROC_CMD_RAISE_ERROR = True
+    import json, os, sys
+    from pathlib import Path
+    WF_DIR = r'{{source_directory()}}'
+    sys.path.insert(0, WF_DIR)
+    import workflow_lib as wf
+
+    wf.require_cmd("git")
+    repo_dir = os.environ["repo_dir"]
+    target_worktree = os.environ["worktree"].strip()
+    target_branch = os.environ["branch"].strip()
+    all_merged = wf.parse_bool(os.environ["all_merged"], "all_merged")
+    integration_branch = os.environ["integration_branch"].strip() or "integration/main"
+    sync_integration = wf.parse_bool(os.environ["sync_integration"], "sync_integration")
+    include_at_head = wf.parse_bool(os.environ["include_at_head"], "include_at_head")
+    keep_branch = wf.parse_bool(os.environ["keep_branch"], "keep_branch")
+    allow_unmerged = wf.parse_bool(os.environ["allow_unmerged"], "allow_unmerged")
+    force_dirty = wf.parse_bool(os.environ["force_dirty"], "force_dirty")
+    repo_url_override = os.environ["repo_url"].strip()
+    policy_path = os.environ["policy"].strip()
+    workflow_input = os.environ["workflow_input"].strip()
+    dry_run = wf.parse_bool(os.environ["dry_run"], "dry_run")
+
+    if not target_worktree and not target_branch and not all_merged:
+        wf.die("specify worktree=<path>, branch=<name>, or all_merged=true")
+
+    primary_dir = wf.resolve_primary_worktree(repo_dir)
+    primary_canon = wf.canon_path(primary_dir)
+    repo_url = wf.detect_repo_url(primary_dir, repo_url_override)
+
+    if sync_integration and not dry_run:
+        wf.log(f"fetching origin {integration_branch}...")
+        wf.run_cmd(["git", "-C", primary_dir, "fetch", "origin", integration_branch])
+        int_path = ""
+        for wt in wf.list_worktrees(primary_dir):
+            if wt["branch"] == integration_branch:
+                int_path = wt["path"]
+                break
+        if int_path and os.path.isdir(int_path):
+            if not wf.worktree_is_clean(int_path):
+                wf.die(f"locked integration worktree '{int_path}' is dirty; refusing sync_integration=true")
+            wf.log(f"fast-forwarding '{int_path}' to origin/{integration_branch}...")
+            wf.run_cmd(["git", "-C", int_path, "merge", "--ff-only", f"refs/remotes/origin/{integration_branch}"])
+
+    int_ref = f"refs/heads/{integration_branch}"
+    int_oid = wf.resolve_ref_oid(primary_dir, int_ref)
+    if not int_oid:
+        int_ref = f"refs/remotes/origin/{integration_branch}"
+        int_oid = wf.resolve_ref_oid(primary_dir, int_ref)
+
+    main_ref = "refs/heads/main"
+    main_oid = wf.resolve_ref_oid(primary_dir, main_ref)
+    if not main_oid:
+        main_ref = "refs/remotes/origin/main"
+        main_oid = wf.resolve_ref_oid(primary_dir, main_ref)
+
+    target_wt_canon = wf.canon_path(target_worktree) if target_worktree else ""
+    candidates = []
+    matched_explicit = False
+
+    for wt in wf.list_worktrees(primary_dir):
+        wt_p = wt["path"]
+        wt_h = wt["head"]
+        wt_b = wt["branch"]
+        wt_l = wt["locked"]
+        wt_pr = wt["prunable"]
+        wt_canon = wf.canon_path(wt_p)
+
+        is_target = False
+        if target_wt_canon and wt_canon == target_wt_canon:
+            is_target = True
+            matched_explicit = True
+        elif target_branch and wt_b == target_branch:
+            is_target = True
+            matched_explicit = True
+        elif all_merged:
+            if wt_canon != primary_canon and wt_b != "main" and wt_b != integration_branch and not wt_l:
+                is_at_int_head = bool(int_oid and wt_h == int_oid)
+                is_merged = False
+                if int_oid and wt_h and wf.is_ancestor(primary_dir, wt_h, int_ref):
+                    if not is_at_int_head or include_at_head:
+                        is_merged = True
+                elif main_oid and wt_h and wf.is_ancestor(primary_dir, wt_h, main_ref):
+                    if wt_h != main_oid or include_at_head:
+                        is_merged = True
+                if is_merged or wt_pr:
+                    is_target = True
+
+        if not is_target:
+            continue
+
+        if wt_canon == primary_canon or wt_b == "main":
+            wf.die(f"refusing to remove primary/main worktree '{wt_p}' (branch '{wt_b}')")
+        if wt_b == integration_branch:
+            wf.die(f"refusing to remove permanent integration worktree '{wt_p}' (branch '{wt_b}')")
+        if wt_l:
+            wf.die(f"refusing to remove locked worktree '{wt_p}' (branch '{wt_b}')")
+
+        merged_ok = bool(
+            (int_oid and wt_h and wf.is_ancestor(primary_dir, wt_h, int_ref))
+            or (main_oid and wt_h and wf.is_ancestor(primary_dir, wt_h, main_ref))
+        )
+        if not allow_unmerged and not wt_pr and not merged_ok:
+            wf.die(f"worker worktree '{wt_p}' (branch '{wt_b}', HEAD {wt_h}) is not merged into '{integration_branch}' (pass allow_unmerged=true to override)")
+        if not force_dirty and not wt_pr and os.path.isdir(wt_p):
+            if not wf.worktree_is_clean(wt_p):
+                wf.die(f"worker worktree '{wt_p}' (branch '{wt_b}') has uncommitted or untracked changes (pass force_dirty=true to override)")
+
+        candidates.append({
+            "path": wt_p,
+            "branch": wt_b,
+            "headCommit": wt_h,
+            "prunable": wt_pr,
+            "merged": merged_ok,
+        })
+
+    if (target_worktree or target_branch) and not matched_explicit:
+        wf.die(f"no matching worktree found for target (worktree='{target_worktree}' branch='{target_branch}')")
+
+    if dry_run:
+        topo = wf.build_topology_snapshot(primary_dir, repo_url, integration_branch)
+        cur_verdict = wf.run_guard_stdin(WF_DIR, "topology", json.dumps(topo), policy=policy_path, check=False)
+        wf.emit_json({
+            "action": "dry-run",
+            "repository": repo_url,
+            "plannedRemovals": [
+                {k: c[k] for k in ("path", "branch", "headCommit", "prunable")}
+                for c in candidates
+            ],
+            "currentTopologyVerdict": cur_verdict,
+        })
+        sys.exit(0)
+
+    removed_paths = []
+    deleted_branches = []
+    for c in candidates:
+        wt_p = c["path"]
+        wt_b = c["branch"]
+        if c["prunable"] or not os.path.isdir(wt_p):
+            wf.log(f"marking missing/prunable worktree '{wt_p}' for git worktree prune...")
+        else:
+            rem_cmd = ["git", "-C", primary_dir, "worktree", "remove"]
+            if force_dirty:
+                rem_cmd.append("--force")
+            rem_cmd.append(wt_p)
+            wf.log(f"removing worker worktree '{wt_p}' (branch '{wt_b}')...")
+            wf.run_cmd(rem_cmd)
+        removed_paths.append(wt_p)
+
+        if not keep_branch and wt_b and wt_b != "HEAD":
+            if wf.ref_exists(primary_dir, f"refs/heads/{wt_b}"):
+                if c["merged"] or allow_unmerged:
+                    wf.log(f"deleting local worker branch '{wt_b}'...")
+                    wf.run_cmd(["git", "-C", primary_dir, "branch", "-D", wt_b])
+                    deleted_branches.append(wt_b)
+                else:
+                    wf.log(f"keeping unmerged local branch '{wt_b}' from prunable worktree (pass allow_unmerged=true to force-delete)")
+
+    wf.log("running git worktree prune...")
+    wf.run_cmd(["git", "-C", primary_dir, "worktree", "prune"])
+
+    wf.log("verifying post-cleanup worktree topology via agy-admin guard topology...")
+    post_topo = wf.build_topology_snapshot(primary_dir, repo_url, integration_branch)
+    topo_verdict = wf.run_guard_stdin(WF_DIR, "topology", json.dumps(post_topo), policy=policy_path)
+    pruned_count = len(removed_paths)
+
+    workflow_verdict = None
+    if workflow_input:
+        if not os.path.isfile(workflow_input):
+            wf.die(f"workflow_input file not found: {workflow_input}")
+        wf.log("verifying cleaned_up workflow envelope via agy-admin guard workflow...")
+        env_obj = json.loads(Path(workflow_input).read_text(encoding="utf-8"))
+        env_obj["status"] = "cleaned_up"
+        env_obj.setdefault("worktree", {})["topology"] = post_topo
+        if isinstance(env_obj.get("stageSpans"), list):
+            for s in env_obj["stageSpans"]:
+                if isinstance(s, dict) and s.get("stage") == "cleanup":
+                    s.setdefault("span", {}).setdefault("attributes", {})["agy.workflow.pruned_worktree_count"] = pruned_count
+        workflow_verdict = wf.run_guard_stdin(WF_DIR, "workflow", json.dumps(env_obj))
+
+    wf.emit_json({
+        "action": "cleaned",
+        "repository": repo_url,
+        "prunedCount": pruned_count,
+        "removedWorktrees": removed_paths,
+        "deletedBranches": deleted_branches,
+        "topologyVerdict": topo_verdict,
+        "workflowVerdict": workflow_verdict,
+    })
+
+# Inspection/Audit: Build live tree/topology/seed snapshots and run agy-admin guard subcommands.
+[group("readonly")]
+[script("uv", "run", "--python-preference", "only-system", "--with", "xonsh>=0.25", "xonsh", "--no-rc")]
+workflow-verify $subcmd="topology" $repo_dir=invocation_directory() $ref="" $commit="" $integration_branch="integration/main" $role="" $branch="" $worktree_path="" $base_ref="" $locked="" $conversation_id="" $surface="cli" $prompt_digest="" $seed_id="" $repo_url="" $policy="" $input="" $redaction="true":
+    $XONSH_SUBPROC_CMD_RAISE_ERROR = True
+    import json, os, sys
+    WF_DIR = r'{{source_directory()}}'
+    sys.path.insert(0, WF_DIR)
+    import workflow_lib as wf
+
+    wf.require_cmd("git")
+    subcmd = os.environ["subcmd"].strip()
+    repo_dir = os.environ["repo_dir"]
+    ref = os.environ["ref"].strip()
+    commit = os.environ["commit"].strip()
+    integration_branch = os.environ["integration_branch"].strip() or "integration/main"
+    role = os.environ["role"].strip()
+    branch = os.environ["branch"].strip()
+    worktree_path = os.environ["worktree_path"].strip()
+    base_ref = os.environ["base_ref"].strip()
+    locked_raw = os.environ["locked"].strip()
+    conversation_id = os.environ["conversation_id"].strip() or os.environ.get("AGY_CONVERSATION_ID", "").strip()
+    surface = os.environ["surface"].strip() or "cli"
+    prompt_digest = os.environ["prompt_digest"].strip()
+    seed_id = os.environ["seed_id"].strip()
+    repo_url_override = os.environ["repo_url"].strip()
+    policy_path = os.environ["policy"].strip()
+    input_path = os.environ["input"].strip()
+    redaction_val = wf.parse_bool(os.environ["redaction"], "redaction")
+
+    if subcmd in ("snapshot-tree", "tree"):
+        wt_root = wf.resolve_repo_root(repo_dir)
+        repo_url = wf.detect_repo_url(wt_root, repo_url_override)
+        if not ref:
+            proc = wf.run_cmd(["git", "-C", wt_root, "symbolic-ref", "--quiet", "HEAD"], check=False)
+            ref = proc.stdout.strip() or "refs/heads/main"
+        if commit:
+            commit_oid = wf.resolve_ref_oid(wt_root, commit)
+            if not commit_oid:
+                wf.die(f"could not resolve commit '{commit}'")
+            snap = wf.build_tree_snapshot_from_commit(wt_root, repo_url, ref, commit_oid)
+        else:
+            commit_oid = wf.run_cmd(["git", "-C", wt_root, "rev-parse", "HEAD"]).stdout.strip()
+            snap = wf.build_tree_snapshot_from_worktree(wt_root, repo_url, ref, commit_oid)
+        if subcmd == "snapshot-tree":
+            wf.emit_json(snap)
+        else:
+            verdict = wf.run_guard_stdin(WF_DIR, "tree", json.dumps(snap), policy=policy_path)
+            wf.emit_json(verdict)
+    elif subcmd in ("snapshot-topology", "topology"):
+        primary_dir = wf.resolve_primary_worktree(repo_dir)
+        repo_url = wf.detect_repo_url(primary_dir, repo_url_override)
+        snap = wf.build_topology_snapshot(primary_dir, repo_url, integration_branch)
+        if subcmd == "snapshot-topology":
+            wf.emit_json(snap)
+        else:
+            verdict = wf.run_guard_stdin(WF_DIR, "topology", json.dumps(snap), policy=policy_path)
+            wf.emit_json(verdict)
+    elif subcmd == "seed":
+        if not role:
+            wf.die("role is required")
+        if not branch:
+            wf.die("branch is required")
+        if not worktree_path:
+            wf.die("worktree_path is required")
+        wf.validate_surface(surface)
+        wt_root = wf.resolve_repo_root(repo_dir)
+        repo_url = wf.detect_repo_url(wt_root, repo_url_override)
+        repo_name = wf.repo_name_from_url(repo_url)
+        if not base_ref:
+            base_ref = "refs/heads/main" if role == "integration" else "refs/heads/integration/main"
+        if locked_raw:
+            locked = wf.parse_bool(locked_raw, "locked")
+        else:
+            locked = role == "integration"
+        base_commit = wf.resolve_ref_oid(wt_root, base_ref)
+        if not base_commit:
+            wf.die(f"could not resolve base ref '{base_ref}'")
+        seed_id = wf.sanitize_seed_id(seed_id or f"seed-{branch}")
+        if not conversation_id:
+            conversation_id = f"conv-verify-{base_commit[:12]}"
+        if not prompt_digest:
+            prompt_digest = wf.sha256_str(f"verify-seed|{repo_url}|{base_ref}|{base_commit}|{branch}")
+        wf.validate_sha256(prompt_digest, "prompt_digest")
+        if os.path.isdir(worktree_path):
+            wt_head = wf.run_cmd(["git", "-C", worktree_path, "rev-parse", "HEAD"], check=False).stdout.strip()
+            if wt_head == base_commit:
+                tree_snap = wf.build_tree_snapshot_from_worktree(worktree_path, repo_url, base_ref, base_commit)
+            else:
+                tree_snap = wf.build_tree_snapshot_from_commit(wt_root, repo_url, base_ref, base_commit)
+        else:
+            tree_snap = wf.build_tree_snapshot_from_commit(wt_root, repo_url, base_ref, base_commit)
+        seed_json = wf.build_seed_json(
+            seed_id, conversation_id, surface, repo_name, prompt_digest,
+            repo_url, base_ref, base_commit, role, branch,
+            worktree_path.rstrip("/"), locked, tree_snap,
+        )
+        verdict = wf.run_guard_stdin(WF_DIR, "seed", json.dumps(seed_json), policy=policy_path)
+        wf.emit_json(verdict)
+    elif subcmd in ("workflow", "merge", "span"):
+        extra = [f"--redaction={'true' if redaction_val else 'false'}"] if subcmd == "span" else []
+        if input_path:
+            verdict = wf.run_guard_file(WF_DIR, subcmd, input_path, policy=policy_path, extra_args=extra)
+        else:
+            raw = sys.stdin.read()
+            verdict = wf.run_guard_stdin(WF_DIR, subcmd, raw, policy=policy_path, extra_args=extra)
+        wf.emit_json(verdict)
+    else:
+        wf.die(f"unknown subcmd '{subcmd}' (expected snapshot-tree, snapshot-topology, tree, topology, seed, workflow, merge, or span)")
+
+# Read-only Brain Workflow: list files inside a shared brain thread via rate-limited rclone.
+[group("readonly")]
+[script("uv", "run", "--python-preference", "only-system", "--with", "xonsh>=0.25", "xonsh", "--no-rc")]
+brain-ls $thread="" $brain="kernel" $remote="gdrive-kernel:":
+    $XONSH_SUBPROC_CMD_RAISE_ERROR = True
+    import json, os, subprocess, sys
+
+    brain = os.environ["brain"].strip()
+    thread = os.environ["thread"].strip()
+    remote = os.environ["remote"].strip()
+    if brain not in ("kernel", "agy"):
+        print(json.dumps({"ok": False, "error": f"invalid brain namespace: {brain}"}))
+        sys.exit(1)
+    if not remote.endswith(":"):
+        remote = remote + ":"
+    base = f"{remote}brains/{brain}/threads"
+    target = f"{base}/{thread}" if thread else base
+    cmd = ["rclone", "lsf", "--tpslimit", "4", "--tpslimit-burst", "8", "--drive-pacer-min-sleep", "100ms", target]
+    res = subprocess.run(cmd, capture_output=True, text=True, check=False)
+    if res.returncode != 0:
+        print(json.dumps({"ok": False, "target": target, "stderr": res.stderr.strip()}))
+        sys.exit(res.returncode)
+    entries = [line for line in res.stdout.splitlines() if line.strip()]
+    print(json.dumps({"ok": True, "target": target, "entries": entries}))
+
+# Read-only Brain Workflow: fetch the latest artifact JSON inside a shared brain thread.
+[group("readonly")]
+[script("uv", "run", "--python-preference", "only-system", "--with", "xonsh>=0.25", "xonsh", "--no-rc")]
+brain-recover $thread="" $brain="kernel" $remote="gdrive-kernel:":
+    $XONSH_SUBPROC_CMD_RAISE_ERROR = True
+    import json, os, subprocess, sys
+
+    brain = os.environ["brain"].strip()
+    thread = os.environ["thread"].strip()
+    remote = os.environ["remote"].strip()
+    if brain not in ("kernel", "agy"):
+        print(json.dumps({"ok": False, "error": f"invalid brain namespace: {brain}"}))
+        sys.exit(1)
+    if not thread:
+        print(json.dumps({"ok": False, "error": "thread is required"}))
+        sys.exit(1)
+    if not remote.endswith(":"):
+        remote = remote + ":"
+    base = f"{remote}brains/{brain}/threads/{thread}"
+    ls_cmd = ["rclone", "lsf", "--tpslimit", "4", "--tpslimit-burst", "8", "--drive-pacer-min-sleep", "100ms", base]
+    ls_res = subprocess.run(ls_cmd, capture_output=True, text=True, check=False)
+    if ls_res.returncode != 0:
+        print(json.dumps({"ok": False, "target": base, "stderr": ls_res.stderr.strip()}))
+        sys.exit(ls_res.returncode)
+    entries = sorted(line for line in ls_res.stdout.splitlines() if line.strip() and line.endswith(".json"))
+    if not entries:
+        print(json.dumps({"ok": False, "target": base, "error": "no json artifacts found"}))
+        sys.exit(1)
+    latest = entries[-1]
+    cat_cmd = ["rclone", "cat", "--tpslimit", "4", "--tpslimit-burst", "8", "--drive-pacer-min-sleep", "100ms", f"{base}/{latest}"]
+    cat_res = subprocess.run(cat_cmd, capture_output=True, text=True, check=False)
+    if cat_res.returncode != 0:
+        print(json.dumps({"ok": False, "target": f"{base}/{latest}", "stderr": cat_res.stderr.strip()}))
+        sys.exit(cat_res.returncode)
+    print(json.dumps({"ok": True, "target": f"{base}/{latest}", "artifact": latest, "content": cat_res.stdout}))
+
+# Read-only Brain Workflow: fetch a single named artifact from a shared brain thread.
+[group("readonly")]
+[script("uv", "run", "--python-preference", "only-system", "--with", "xonsh>=0.25", "xonsh", "--no-rc")]
+brain-line $thread="" $file="" $brain="kernel" $remote="gdrive-kernel:":
+    $XONSH_SUBPROC_CMD_RAISE_ERROR = True
+    import json, os, subprocess, sys
+
+    brain = os.environ["brain"].strip()
+    thread = os.environ["thread"].strip()
+    rel_file = os.environ["file"].strip()
+    remote = os.environ["remote"].strip()
+    if brain not in ("kernel", "agy"):
+        print(json.dumps({"ok": False, "error": f"invalid brain namespace: {brain}"}))
+        sys.exit(1)
+    if not thread or not rel_file:
+        print(json.dumps({"ok": False, "error": "thread and file are required"}))
+        sys.exit(1)
+    if not remote.endswith(":"):
+        remote = remote + ":"
+    target = f"{remote}brains/{brain}/threads/{thread}/{rel_file}"
+    cmd = ["rclone", "cat", "--tpslimit", "4", "--tpslimit-burst", "8", "--drive-pacer-min-sleep", "100ms", target]
+    res = subprocess.run(cmd, capture_output=True, text=True, check=False)
+    if res.returncode != 0:
+        print(json.dumps({"ok": False, "target": target, "stderr": res.stderr.strip()}))
+        sys.exit(res.returncode)
+    print(json.dumps({"ok": True, "target": target, "content": res.stdout}))
